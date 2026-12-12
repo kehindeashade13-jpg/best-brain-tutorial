@@ -8,7 +8,7 @@ export interface ParseResult {
 
 export const SAMPLE_CSV_CONTENT = [
   'question_text,option_a,option_b,option_c,option_d,correct_option,explanation',
-  '"Which data structure operates on the Last-In, First-Out (LIFO) principle?",Queue,Stack,Linked List,Binary Tree,B,"A stack removes the most recently inserted element first."',
+  '"Which bone is the longest in the human body?",Humerus,Femur,Tibia,Fibula,B,"The femur is the longest bone."',
   '"What is the time complexity of binary search on a sorted array of n elements?",O(n),O(n log n),O(log n),O(1),C,"Binary search halves the remaining search space on each comparison."',
 ].join('\r\n');
 
@@ -66,11 +66,18 @@ function parseDelimitedRows(raw: string, delimiter: ',' | '\t'): string[][] {
 }
 
 function normalizeOptionKey(raw: string): OptionKey | null {
-  const clean = raw.trim().toUpperCase().replace(/[^A-D]/g, '');
-  if (clean === 'A' || clean === 'B' || clean === 'C' || clean === 'D') {
-    return clean;
+  const trimmed = raw.trim().toUpperCase();
+  const match = trimmed.match(/^(?:OPTION\s+)?([A-D])[).:\]]?$/);
+  if (match) {
+    return match[1] as OptionKey;
   }
   return null;
+}
+
+function snippet(text: string): string {
+  const clean = text.trim();
+  if (!clean) return '';
+  return clean.length > 48 ? `"${clean.slice(0, 48)}..."` : `"${clean}"`;
 }
 
 function parseDelimitedQuestions(raw: string, delimiter: ',' | '\t'): ParseResult {
@@ -92,7 +99,7 @@ function parseDelimitedQuestions(raw: string, delimiter: ',' | '\t'): ParseResul
   if (dataRows.length === 0) {
     return {
       questions: [],
-      errors: ['Header row found, but no question rows were provided below it.'],
+      errors: ['CSV header found, but no question rows were provided below it.'],
       totalRows: 0,
     };
   }
@@ -120,13 +127,28 @@ function parseDelimitedQuestions(raw: string, delimiter: ',' | '\t'): ParseResul
     ] = cols;
     const correct_option = normalizeOptionKey(correctRaw);
 
-    if (!question_text || !option_a || !option_b || !option_c || !option_d) {
-      errors.push(`Row ${rowNum}: Question text and all four options (A–D) are required.`);
+    if (!question_text) {
+      errors.push(`Row ${rowNum}: Missing question_text.`);
+      return;
+    }
+
+    const missingOpts: string[] = [];
+    if (!option_a) missingOpts.push('A');
+    if (!option_b) missingOpts.push('B');
+    if (!option_c) missingOpts.push('C');
+    if (!option_d) missingOpts.push('D');
+
+    if (missingOpts.length > 0) {
+      errors.push(
+        `Row ${rowNum} (${snippet(question_text)}): Missing option(s) ${missingOpts.join(', ')}.`
+      );
       return;
     }
 
     if (!correct_option) {
-      errors.push(`Row ${rowNum}: correct_option "${correctRaw}" must be A, B, C, or D.`);
+      errors.push(
+        `Row ${rowNum} (${snippet(question_text)}): Answer "${correctRaw}" is invalid (must be A, B, C, or D).`
+      );
       return;
     }
 
@@ -177,6 +199,7 @@ export function parsePastedTextQuestions(rawText: string): ParseResult {
   const errors: string[] = [];
 
   blocks.forEach((block, idx) => {
+    const blockNum = idx + 1;
     const lines = block
       .split('\n')
       .map((l) => l.trim())
@@ -184,13 +207,14 @@ export function parsePastedTextQuestions(rawText: string): ParseResult {
 
     const questionLines: string[] = [];
     const options: Partial<Record<OptionKey, string>> = {};
+    let rawAnswerValue: string | null = null;
     let correct: OptionKey | null = null;
     let explanation = '';
     let readingExplanation = false;
 
     for (const line of lines) {
-      const optMatch = line.match(/^(?:\(?([A-Da-d])[).:\]]\s+)(.+)$/);
-      const ansMatch = line.match(/^(?:answer|ans|correct|correct_option|key)\s*[:=-]\s*(.+)$/i);
+      const optMatch = line.match(/^(?:\(?([A-Da-d])[).:\]]\s*)(.*)$/);
+      const ansMatch = line.match(/^(?:answer|ans|correct|correct_option|key)\s*[:=-]\s*(.*)$/i);
       const expMatch = line.match(/^(?:explanation|exp|note|reason)\s*[:=-]\s*(.*)$/i);
 
       if (expMatch) {
@@ -201,7 +225,8 @@ export function parsePastedTextQuestions(rawText: string): ParseResult {
 
       if (ansMatch) {
         readingExplanation = false;
-        correct = normalizeOptionKey(ansMatch[1]);
+        rawAnswerValue = ansMatch[1].trim();
+        correct = normalizeOptionKey(rawAnswerValue);
         continue;
       }
 
@@ -216,37 +241,91 @@ export function parsePastedTextQuestions(rawText: string): ParseResult {
         explanation = explanation ? `${explanation} ${line}` : line;
       } else {
         const cleaned =
-          questionLines.length === 0 ? line.replace(/^(?:Q?\d+[.):\s-]+)\s*/i, '') : line;
+          questionLines.length === 0
+            ? line.replace(
+                /^(?:Question\s*\d*\s*[:.)-]\s+|Q\d+\s*[:.)-]\s+|Q\s*[:.)]\s+|\d+\s*[.):-]\s+)/i,
+                ''
+              )
+            : line;
         questionLines.push(cleaned);
       }
     }
 
     const question_text = questionLines.join(' ').trim();
+    const label = question_text ? `Question ${blockNum} (${snippet(question_text)})` : `Question ${blockNum}`;
+
     if (!question_text) {
-      errors.push(`Block ${idx + 1}: Missing question text.`);
+      errors.push(`Question ${blockNum}: Missing question text.`);
       return;
     }
 
-    if (!options.A || !options.B || !options.C || !options.D) {
-      errors.push(`Block ${idx + 1}: Missing one or more options (A, B, C, D).`);
+    const optA = options.A;
+    const optB = options.B;
+    const optC = options.C;
+    const optD = options.D;
+    const missingOpts: string[] = [];
+    if (!optA) missingOpts.push('A');
+    if (!optB) missingOpts.push('B');
+    if (!optC) missingOpts.push('C');
+    if (!optD) missingOpts.push('D');
+
+    if (missingOpts.length > 0 || !optA || !optB || !optC || !optD) {
+      errors.push(`${label}: Missing option(s) ${missingOpts.join(', ')}.`);
+      return;
+    }
+
+    if (rawAnswerValue === null) {
+      errors.push(`${label}: Missing Answer (expected e.g. "Answer: B").`);
       return;
     }
 
     if (!correct) {
-      errors.push(`Block ${idx + 1}: Missing or invalid Answer (expected e.g. "Answer: B").`);
+      errors.push(
+        `${label}: Answer "${rawAnswerValue}" is invalid (must be A, B, C, or D).`
+      );
       return;
     }
 
     questions.push({
       question_text,
-      option_a: options.A,
-      option_b: options.B,
-      option_c: options.C,
-      option_d: options.D,
+      option_a: optA,
+      option_b: optB,
+      option_c: optC,
+      option_d: optD,
       correct_option: correct,
       explanation: explanation.trim(),
     });
   });
 
   return { questions, errors, totalRows: blocks.length };
+}
+
+export function parseQuestionsInput(raw: string): ParseResult {
+  const normalized = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+  if (!normalized) {
+    return { questions: [], errors: [], totalRows: 0 };
+  }
+
+  const firstLine = normalized.split('\n')[0] ?? '';
+  if (firstLine.split('\t').length >= 6) {
+    return parseDelimitedQuestions(normalized, '\t');
+  }
+
+  if (
+    firstLine.toLowerCase().startsWith('question_text,') ||
+    firstLine.toLowerCase().startsWith('question,')
+  ) {
+    return parseDelimitedQuestions(normalized, ',');
+  }
+
+  // Heuristic: if it has no Answer:/Option lines and first CSV row has 6+ columns, treat as headerless CSV
+  const hasBlockMarkers = /(?:^|\n)\s*(?:answer|ans|correct)\s*[:=-]/im.test(normalized);
+  if (!hasBlockMarkers) {
+    const csvCandidate = parseDelimitedRows(normalized, ',');
+    if (csvCandidate.length > 0 && csvCandidate[0].length >= 6) {
+      return parseDelimitedQuestions(normalized, ',');
+    }
+  }
+
+  return parsePastedTextQuestions(normalized);
 }

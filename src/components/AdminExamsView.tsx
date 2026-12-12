@@ -15,6 +15,12 @@ import {
 import type { Exam } from '../types/database';
 import { supabase } from '../lib/supabase';
 import { formatDateTime, toLocalDateTimeInput } from '../utils/dateUtils';
+import {
+  createEmptyComposerState,
+  QuestionComposerSection,
+  resolveComposerForSave,
+  type QuestionComposerState,
+} from './QuestionComposerSection';
 
 interface AdminExamsViewProps {
   exams: Exam[];
@@ -66,12 +72,17 @@ export const AdminExamsView: React.FC<AdminExamsViewProps> = ({
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
   const [confirmDeleteExam, setConfirmDeleteExam] = useState<Exam | null>(null);
+  const [composerState, setComposerState] = useState<QuestionComposerState>(
+    createEmptyComposerState
+  );
 
   const openCreateModal = () => {
     setEditingExam(null);
     setForm(defaultFormState());
-    setError(null);
+    setComposerState(createEmptyComposerState());
+    setModalError(null);
     setModalOpen(true);
   };
 
@@ -88,36 +99,45 @@ export const AdminExamsView: React.FC<AdminExamsViewProps> = ({
       shuffle_questions: exam.shuffle_questions,
       shuffle_options: exam.shuffle_options,
     });
-    setError(null);
+    setComposerState(createEmptyComposerState());
+    setModalError(null);
     setModalOpen(true);
   };
 
   const handleSaveExam = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!supabase) return;
-    setError(null);
+    setModalError(null);
 
     const startDate = new Date(form.start_time);
     const endDate = new Date(form.end_time);
 
     if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) {
-      setError('Please enter valid start and end timestamps.');
+      setModalError('Please enter valid start and end timestamps.');
       return;
     }
     if (endDate <= startDate) {
-      setError('End time must be after start time.');
+      setModalError('End time must be after start time.');
       return;
     }
     if (form.duration_minutes <= 0 || form.duration_minutes > 600) {
-      setError('Duration must be between 1 and 600 minutes.');
+      setModalError('Duration must be between 1 and 600 minutes.');
       return;
     }
     if (form.pass_mark < 0 || form.pass_mark > 100) {
-      setError('Pass mark must be between 0 and 100%.');
+      setModalError('Pass mark must be between 0 and 100%.');
+      return;
+    }
+
+    const resolved = resolveComposerForSave(composerState);
+    if (!resolved.ok) {
+      setComposerState(resolved.nextState);
+      setModalError(resolved.message);
       return;
     }
 
     setSaving(true);
+    let createdExamRecord: Exam | null = null;
     try {
       const payload = {
         title: form.title.trim(),
@@ -131,21 +151,44 @@ export const AdminExamsView: React.FC<AdminExamsViewProps> = ({
         shuffle_options: form.shuffle_options,
       };
 
+      let savedExamId: string;
       if (editingExam) {
         const { error: updateErr } = await supabase
           .from('exams')
           .update(payload)
           .eq('id', editingExam.id);
         if (updateErr) throw updateErr;
+        savedExamId = editingExam.id;
       } else {
-        const { error: insertErr } = await supabase.from('exams').insert(payload);
+        const { data: insertedExam, error: insertErr } = await supabase
+          .from('exams')
+          .insert(payload)
+          .select('*')
+          .single();
         if (insertErr) throw insertErr;
+        createdExamRecord = insertedExam as Exam;
+        savedExamId = createdExamRecord.id;
+      }
+
+      if (resolved.items.length > 0) {
+        const { error: qRpcErr } = await supabase.rpc('admin_bulk_insert_questions', {
+          p_exam_id: savedExamId,
+          p_items: resolved.items,
+        });
+        if (qRpcErr) {
+          if (!editingExam && createdExamRecord) {
+            setEditingExam(createdExamRecord);
+            await onRefresh();
+          }
+          throw qRpcErr;
+        }
       }
 
       setModalOpen(false);
+      setComposerState(createEmptyComposerState());
       await onRefresh();
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to save exam.');
+      setModalError(err instanceof Error ? err.message : 'Failed to save exam.');
     } finally {
       setSaving(false);
     }
@@ -399,9 +442,9 @@ export const AdminExamsView: React.FC<AdminExamsViewProps> = ({
 
       {/* Create / Edit Exam Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 bg-brand-navy/60 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white border border-brand-navy/20 rounded-xl w-full max-w-xl p-6 my-8 shadow-xl">
-            <div className="flex items-center justify-between pb-4 border-b border-brand-navy/15">
+        <div className="fixed inset-0 z-50 bg-brand-navy/60 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-white border border-brand-navy/20 rounded-xl w-full max-w-3xl p-5 sm:p-6 my-4 shadow-xl max-h-[92vh] flex flex-col">
+            <div className="flex items-center justify-between pb-4 border-b border-brand-navy/15 shrink-0">
               <h2 className="text-lg font-bold text-brand-navy">
                 {editingExam ? 'Edit Exam' : 'Create New Exam'}
               </h2>
@@ -415,7 +458,16 @@ export const AdminExamsView: React.FC<AdminExamsViewProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleSaveExam} className="mt-5 space-y-4">
+            <form onSubmit={handleSaveExam} className="mt-4 space-y-4 overflow-y-auto pr-1 flex-1">
+              {modalError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-lg border border-red-200 bg-red-50 text-red-800 text-xs sm:text-sm flex items-start gap-2"
+                >
+                  <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-red-700" />
+                  <span>{modalError}</span>
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="sm:col-span-2">
                   <label className="block text-sm font-medium text-brand-navy mb-1">Exam Title</label>
@@ -529,7 +581,18 @@ export const AdminExamsView: React.FC<AdminExamsViewProps> = ({
                 </label>
               </div>
 
-              <div className="pt-4 border-t border-brand-navy/15 flex items-center justify-end gap-3">
+              <QuestionComposerSection
+                state={composerState}
+                onChange={setComposerState}
+                heading={editingExam ? 'Questions (Add to Exam)' : 'Questions'}
+                subtitle={
+                  editingExam
+                    ? 'Paste question blocks, upload a CSV file, or add questions manually to append to this exam.'
+                    : 'Paste question blocks, upload a CSV file, or add questions manually while creating this exam.'
+                }
+              />
+
+              <div className="pt-4 border-t border-brand-navy/15 flex items-center justify-end gap-3 sticky bottom-0 bg-white">
                 <button
                   type="button"
                   onClick={() => setModalOpen(false)}
@@ -542,7 +605,7 @@ export const AdminExamsView: React.FC<AdminExamsViewProps> = ({
                   disabled={saving}
                   className="px-4 py-2 text-sm font-semibold text-white bg-brand-navy hover:bg-brand-navy-hover disabled:opacity-50 rounded-lg transition-colors"
                 >
-                  {saving ? 'Saving...' : editingExam ? 'Save Changes' : 'Create Exam'}
+                  {saving ? 'Saving...' : 'Save Exam'}
                 </button>
               </div>
             </form>
