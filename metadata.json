@@ -1,0 +1,6 @@
+{
+  "name": "CBT Exam Portal",
+  "description": "Role-based Computer-Based Testing portal with Supabase Auth, Postgres RLS, server-side grading, and result release controls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
