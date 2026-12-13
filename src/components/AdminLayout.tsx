@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import type { Profile } from '../types/database';
 import { BrandLogo } from './BrandLogo';
+import { BrandFooter } from './BrandFooter';
 
 export type AdminTab = 'exams' | 'questions' | 'submissions';
 
@@ -43,13 +44,13 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   return (
     <div className="min-h-screen bg-white flex flex-col lg:flex-row">
       {/* Mobile Header */}
-      <header className="lg:hidden sticky top-0 z-30 h-14 bg-brand-navy text-white px-4 flex items-center justify-between gap-4">
+      <header className="lg:hidden sticky top-0 z-30 min-h-14 py-2 bg-brand-navy text-white px-4 flex items-center justify-between gap-3">
         <BrandLogo variant="on-navy" size="sm" />
         <button
           type="button"
           onClick={() => setMobileOpen((o) => !o)}
           aria-label={mobileOpen ? 'Close navigation menu' : 'Open navigation menu'}
-          className="p-2 rounded-lg text-white hover:bg-brand-navy-hover transition-colors"
+          className="p-2 rounded-lg text-white hover:bg-brand-navy-hover transition-colors shrink-0"
         >
           {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
         </button>
@@ -70,7 +71,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
         }`}
       >
         <div>
-          <div className="h-16 px-5 border-b border-white/15 flex items-center">
+          <div className="min-h-16 py-2.5 px-4 border-b border-white/15 flex items-center">
             <BrandLogo variant="on-navy" size="sm" />
           </div>
 
@@ -119,9 +120,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
         <main className="flex-1">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">{children}</div>
         </main>
-        <footer className="py-4 px-6 border-t border-brand-navy/10 bg-brand-surface text-center text-xs text-brand-navy/70">
-          © BEST BRAIN TUTORIAL
-        </footer>
+        <BrandFooter variant="on-surface" />
       </div>
     </div>
   );

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Eye, EyeOff, Lock, Mail, User, Hash, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { BrandLogo } from './BrandLogo';
+import { BrandFooter } from './BrandFooter';
 
 interface AuthScreenProps {
   onAuthSuccess: () => void;
@@ -98,7 +99,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthSuccess }) => {
   return (
     <div className="min-h-screen bg-brand-navy flex flex-col justify-between">
       <header className="border-b border-white/15">
-        <div className="max-w-5xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 min-h-16 py-2 flex items-center justify-between gap-3 sm:gap-8">
           <BrandLogo variant="on-navy" size="md" />
           <div className="text-xs text-white/80 whitespace-nowrap shrink-0">
             Examination Portal
@@ -109,8 +110,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthSuccess }) => {
       <main className="flex-1 flex items-center justify-center px-4 py-10">
         <div className="w-full max-w-md bg-white rounded-xl p-6 sm:p-8 shadow-lg">
           <div className="mb-6 text-center">
-            <div className="inline-flex justify-center mb-3">
-              <BrandLogo variant="on-white" size="lg" />
+            <div className="flex justify-center mb-3">
+              <BrandLogo variant="on-white" size="lg" centered showYear />
             </div>
             <h1 className="text-xl font-bold text-brand-navy tracking-tight text-balance">
               {mode === 'login' ? 'Sign in to your account' : 'Student registration'}
@@ -295,9 +296,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthSuccess }) => {
         </div>
       </main>
 
-      <footer className="py-4 px-6 border-t border-white/15 text-center text-xs text-white/80">
-        © BEST BRAIN TUTORIAL
-      </footer>
+      <BrandFooter variant="on-navy" />
     </div>
   );
 };

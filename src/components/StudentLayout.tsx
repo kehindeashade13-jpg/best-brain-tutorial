@@ -2,6 +2,7 @@ import React from 'react';
 import { ClipboardCheck, LayoutDashboard, LogOut } from 'lucide-react';
 import type { Profile } from '../types/database';
 import { BrandLogo } from './BrandLogo';
+import { BrandFooter } from './BrandFooter';
 
 export type StudentTab = 'available' | 'completed';
 
@@ -23,12 +24,12 @@ export const StudentLayout: React.FC<StudentLayoutProps> = ({
   return (
     <div className="min-h-screen bg-white flex flex-col pb-14 sm:pb-0">
       {/* Top Navigation Bar — Navy background with white active item */}
-      <header className="sticky top-0 z-30 h-16 bg-brand-navy text-white border-b border-white/15">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-full flex items-center justify-between gap-6">
+      <header className="sticky top-0 z-30 min-h-16 py-2 bg-brand-navy text-white border-b border-white/15">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-full flex items-center justify-between gap-3 sm:gap-6">
           <button
             type="button"
             onClick={() => onSelectTab('available')}
-            className="text-left whitespace-nowrap shrink-0"
+            className="text-left min-w-0"
           >
             <BrandLogo variant="on-navy" size="md" />
           </button>
@@ -83,9 +84,7 @@ export const StudentLayout: React.FC<StudentLayoutProps> = ({
         {children}
       </main>
 
-      <footer className="py-4 px-6 border-t border-brand-navy/10 bg-brand-surface text-center text-xs text-brand-navy/70">
-        © BEST BRAIN TUTORIAL
-      </footer>
+      <BrandFooter variant="on-surface" />
 
       {/* Mobile Bottom Navigation Bar */}
       <nav

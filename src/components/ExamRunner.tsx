@@ -14,6 +14,7 @@ import type { OptionKey, QuestionPublic, StartOrResumePayload } from '../types/d
 import { supabase } from '../lib/supabase';
 import { formatCountdown } from '../utils/dateUtils';
 import { BrandLogo } from './BrandLogo';
+import { BrandFooter } from './BrandFooter';
 
 interface ExamRunnerProps {
   examId: string;
@@ -221,7 +222,7 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({ examId, onExitToDashboar
   if (submittedState) {
     return (
       <div className="min-h-screen bg-white flex flex-col justify-between">
-        <header className="h-16 bg-brand-navy text-white border-b border-white/15">
+        <header className="min-h-16 py-2 bg-brand-navy text-white border-b border-white/15">
           <div className="max-w-5xl mx-auto px-4 sm:px-6 h-full flex items-center">
             <BrandLogo variant="on-navy" size="md" />
           </div>
@@ -245,9 +246,7 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({ examId, onExitToDashboar
           </div>
         </main>
 
-        <footer className="py-4 px-6 border-t border-brand-navy/10 bg-brand-surface text-center text-xs text-brand-navy/70">
-          © BEST BRAIN TUTORIAL
-        </footer>
+        <BrandFooter variant="on-surface" />
       </div>
     );
   }
@@ -255,7 +254,7 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({ examId, onExitToDashboar
   if (error && questions.length === 0) {
     return (
       <div className="min-h-screen bg-white flex flex-col justify-between">
-        <header className="h-16 bg-brand-navy text-white border-b border-white/15">
+        <header className="min-h-16 py-2 bg-brand-navy text-white border-b border-white/15">
           <div className="max-w-5xl mx-auto px-4 sm:px-6 h-full flex items-center">
             <BrandLogo variant="on-navy" size="md" />
           </div>
@@ -280,9 +279,7 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({ examId, onExitToDashboar
           </div>
         </main>
 
-        <footer className="py-4 px-6 border-t border-brand-navy/10 bg-brand-surface text-center text-xs text-brand-navy/70">
-          © BEST BRAIN TUTORIAL
-        </footer>
+        <BrandFooter variant="on-surface" />
       </div>
     );
   }
@@ -308,9 +305,9 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({ examId, onExitToDashboar
     <div className="min-h-screen bg-white flex flex-col">
       {/* Navy Timer Bar at Top */}
       <header className="sticky top-0 z-30 bg-brand-navy text-white border-b border-white/15">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 min-h-16 py-2 flex items-center justify-between gap-4">
           <div className="flex items-center gap-4 min-w-0">
-            <div className="hidden md:block">
+            <div className="hidden md:block shrink-0">
               <BrandLogo variant="on-navy" size="sm" />
             </div>
             <div className="hidden md:block h-5 w-px bg-white/20" aria-hidden="true" />
@@ -565,9 +562,7 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({ examId, onExitToDashboar
         </aside>
       </main>
 
-      <footer className="py-4 px-6 border-t border-brand-navy/10 bg-brand-surface text-center text-xs text-brand-navy/70">
-        © BEST BRAIN TUTORIAL
-      </footer>
+      <BrandFooter variant="on-surface" />
 
       {/* Mobile Question Navigator Drawer */}
       {mobileNavOpen && (

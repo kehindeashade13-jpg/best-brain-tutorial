@@ -4,6 +4,7 @@ import type { AttemptReviewPayload, OptionKey } from '../types/database';
 import { supabase } from '../lib/supabase';
 import { formatDateTime } from '../utils/dateUtils';
 import { BrandLogo } from './BrandLogo';
+import { BrandFooter } from './BrandFooter';
 
 interface AttemptReviewViewProps {
   attemptId: string;
@@ -56,7 +57,7 @@ export const AttemptReviewView: React.FC<AttemptReviewViewProps> = ({ attemptId,
   if (error || !review) {
     return (
       <div className="min-h-screen bg-white flex flex-col justify-between">
-        <header className="h-16 bg-brand-navy text-white border-b border-white/15">
+        <header className="min-h-16 py-2 bg-brand-navy text-white border-b border-white/15">
           <div className="max-w-4xl mx-auto px-4 sm:px-6 h-full flex items-center">
             <BrandLogo variant="on-navy" size="md" />
           </div>
@@ -83,9 +84,7 @@ export const AttemptReviewView: React.FC<AttemptReviewViewProps> = ({ attemptId,
           </div>
         </main>
 
-        <footer className="py-4 px-6 border-t border-brand-navy/10 bg-brand-surface text-center text-xs text-brand-navy/70">
-          © BEST BRAIN TUTORIAL
-        </footer>
+        <BrandFooter variant="on-surface" />
       </div>
     );
   }
@@ -94,12 +93,12 @@ export const AttemptReviewView: React.FC<AttemptReviewViewProps> = ({ attemptId,
 
   return (
     <div className="min-h-screen bg-white flex flex-col">
-      <header className="sticky top-0 z-20 h-16 bg-brand-navy text-white border-b border-white/15">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 h-full flex items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
+      <header className="sticky top-0 z-20 min-h-16 py-2 bg-brand-navy text-white border-b border-white/15">
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 h-full flex items-center justify-between gap-3 sm:gap-4">
+          <div className="flex items-center gap-4 min-w-0">
             <BrandLogo variant="on-navy" size="sm" />
             <span className="hidden sm:inline-block h-4 w-px bg-white/25" aria-hidden="true" />
-            <span className="hidden sm:inline font-mono text-xs font-semibold text-white/85">
+            <span className="hidden sm:inline font-mono text-xs font-semibold text-white/85 shrink-0">
               {review.exam.course_code}
             </span>
           </div>
@@ -107,7 +106,7 @@ export const AttemptReviewView: React.FC<AttemptReviewViewProps> = ({ attemptId,
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-brand-navy bg-white hover:bg-brand-surface rounded-lg transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-brand-navy bg-white hover:bg-brand-surface rounded-lg transition-colors whitespace-nowrap shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Back to Dashboard</span>
@@ -211,9 +210,7 @@ export const AttemptReviewView: React.FC<AttemptReviewViewProps> = ({ attemptId,
         </section>
       </main>
 
-      <footer className="py-4 px-6 border-t border-brand-navy/10 bg-brand-surface text-center text-xs text-brand-navy/70">
-        © BEST BRAIN TUTORIAL
-      </footer>
+      <BrandFooter variant="on-surface" />
     </div>
   );
 };
