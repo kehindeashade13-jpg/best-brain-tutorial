@@ -11,9 +11,15 @@ import {
   ChevronUp,
   X,
 } from 'lucide-react';
-import type { Exam, OptionKey, QuestionAdmin, QuestionDraft } from '../types/database';
+import type {
+  Exam,
+  OptionKey,
+  QuestionAdmin,
+  QuestionDraft,
+  QuestionType,
+} from '../types/database';
 import { supabase } from '../lib/supabase';
-import { downloadSampleQuestionsCsv } from '../utils/questionParser';
+import { downloadSampleQuestionsCsv, isTrueFalseValues } from '../utils/questionParser';
 import {
   createEmptyComposerState,
   QuestionComposerSection,
@@ -53,7 +59,9 @@ export const AdminQuestionsView: React.FC<AdminQuestionsViewProps> = ({
 
   const [manualOpen, setManualOpen] = useState(false);
   const [editingQuestion, setEditingQuestion] = useState<QuestionAdmin | null>(null);
+  const [manualType, setManualType] = useState<QuestionType>('multiple_choice');
   const [draft, setDraft] = useState<QuestionDraft>(emptyDraft);
+  const [manualError, setManualError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const [composerExpanded, setComposerExpanded] = useState(true);
@@ -117,22 +125,27 @@ export const AdminQuestionsView: React.FC<AdminQuestionsViewProps> = ({
 
   const openAddManual = () => {
     setEditingQuestion(null);
+    setManualType('multiple_choice');
     setDraft(emptyDraft);
+    setManualError(null);
     setError(null);
     setManualOpen(true);
   };
 
   const openEditManual = (q: QuestionAdmin) => {
+    const isTF = isTrueFalseValues(q.option_a, q.option_b, q.option_c, q.option_d);
     setEditingQuestion(q);
+    setManualType(isTF ? 'true_false' : 'multiple_choice');
     setDraft({
       question_text: q.question_text,
-      option_a: q.option_a,
-      option_b: q.option_b,
-      option_c: q.option_c,
-      option_d: q.option_d,
-      correct_option: q.correct_option,
+      option_a: isTF ? '' : q.option_a,
+      option_b: isTF ? '' : q.option_b,
+      option_c: isTF ? '' : q.option_c,
+      option_d: isTF ? '' : q.option_d,
+      correct_option: isTF && q.correct_option !== 'B' ? 'A' : q.correct_option,
       explanation: q.explanation,
     });
+    setManualError(null);
     setError(null);
     setManualOpen(true);
   };
@@ -140,7 +153,52 @@ export const AdminQuestionsView: React.FC<AdminQuestionsViewProps> = ({
   const handleSaveManual = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!supabase || !activeExamId) return;
+
+    const qText = draft.question_text.trim();
+    if (!qText) {
+      setManualError('Question text is required.');
+      return;
+    }
+
+    let payloadOptionA = '';
+    let payloadOptionB = '';
+    let payloadOptionC = '';
+    let payloadOptionD = '';
+    let payloadCorrect: OptionKey = draft.correct_option;
+
+    if (manualType === 'true_false') {
+      payloadOptionA = 'True';
+      payloadOptionB = 'False';
+      payloadOptionC = '';
+      payloadOptionD = '';
+      payloadCorrect = draft.correct_option === 'B' ? 'B' : 'A';
+    } else {
+      payloadOptionA = draft.option_a.trim();
+      payloadOptionB = draft.option_b.trim();
+      payloadOptionC = draft.option_c.trim();
+      payloadOptionD = draft.option_d.trim();
+
+      if (!payloadOptionA || !payloadOptionB) {
+        setManualError('Multiple choice questions require at least Options A and B.');
+        return;
+      }
+      if (!payloadOptionC && payloadOptionD) {
+        setManualError('Option C cannot be empty when Option D is provided.');
+        return;
+      }
+
+      const validKeys: OptionKey[] = ['A', 'B'];
+      if (payloadOptionC) validKeys.push('C');
+      if (payloadOptionD) validKeys.push('D');
+
+      if (!validKeys.includes(payloadCorrect)) {
+        setManualError(`Answer ${payloadCorrect} is not one of the filled options.`);
+        return;
+      }
+    }
+
     setSaving(true);
+    setManualError(null);
     setError(null);
     setNotice(null);
 
@@ -149,11 +207,11 @@ export const AdminQuestionsView: React.FC<AdminQuestionsViewProps> = ({
         const { error: qUpdErr } = await supabase
           .from('questions')
           .update({
-            question_text: draft.question_text.trim(),
-            option_a: draft.option_a.trim(),
-            option_b: draft.option_b.trim(),
-            option_c: draft.option_c.trim(),
-            option_d: draft.option_d.trim(),
+            question_text: qText,
+            option_a: payloadOptionA,
+            option_b: payloadOptionB,
+            option_c: payloadOptionC,
+            option_d: payloadOptionD,
           })
           .eq('id', editingQuestion.id);
         if (qUpdErr) throw qUpdErr;
@@ -163,7 +221,7 @@ export const AdminQuestionsView: React.FC<AdminQuestionsViewProps> = ({
           .upsert({
             question_id: editingQuestion.id,
             exam_id: activeExamId,
-            correct_option: draft.correct_option,
+            correct_option: payloadCorrect,
             explanation: draft.explanation.trim(),
           });
         if (kUpdErr) throw kUpdErr;
@@ -173,12 +231,12 @@ export const AdminQuestionsView: React.FC<AdminQuestionsViewProps> = ({
           p_exam_id: activeExamId,
           p_items: [
             {
-              question_text: draft.question_text.trim(),
-              option_a: draft.option_a.trim(),
-              option_b: draft.option_b.trim(),
-              option_c: draft.option_c.trim(),
-              option_d: draft.option_d.trim(),
-              correct_option: draft.correct_option,
+              question_text: qText,
+              option_a: payloadOptionA,
+              option_b: payloadOptionB,
+              option_c: payloadOptionC,
+              option_d: payloadOptionD,
+              correct_option: payloadCorrect,
               explanation: draft.explanation.trim(),
             },
           ],
@@ -191,7 +249,7 @@ export const AdminQuestionsView: React.FC<AdminQuestionsViewProps> = ({
       await loadQuestions();
       await onQuestionsChanged();
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to save question.');
+      setManualError(err instanceof Error ? err.message : 'Failed to save question.');
     } finally {
       setSaving(false);
     }
@@ -432,12 +490,19 @@ export const AdminQuestionsView: React.FC<AdminQuestionsViewProps> = ({
           ) : (
             <div className="space-y-4">
               {questions.map((q, index) => {
-                const opts: Array<{ key: OptionKey; text: string }> = [
+                const isTF = isTrueFalseValues(q.option_a, q.option_b, q.option_c, q.option_d);
+                const rawOpts: Array<{ key: OptionKey; text: string }> = [
                   { key: 'A', text: q.option_a },
                   { key: 'B', text: q.option_b },
                   { key: 'C', text: q.option_c },
                   { key: 'D', text: q.option_d },
                 ];
+                const opts = rawOpts.filter((opt) => opt.text.trim().length > 0);
+                const correctDisplay = isTF
+                  ? q.correct_option === 'B'
+                    ? 'False'
+                    : 'True'
+                  : q.correct_option;
                 return (
                   <div
                     key={q.id}
@@ -445,8 +510,14 @@ export const AdminQuestionsView: React.FC<AdminQuestionsViewProps> = ({
                   >
                     <div className="flex items-start justify-between gap-4">
                       <div className="space-y-3 flex-1 min-w-0">
-                        <div className="text-xs font-mono text-brand-navy/60 tabular-nums">
-                          Question {index + 1} · Correct: {q.correct_option}
+                        <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-brand-navy/65 tabular-nums">
+                          <span>Question {index + 1}</span>
+                          <span>·</span>
+                          <span className="px-2 py-0.5 rounded border border-brand-navy/20 bg-white font-sans font-semibold text-brand-navy">
+                            {isTF ? 'True/False' : 'Multiple choice'}
+                          </span>
+                          <span>·</span>
+                          <span>Correct: {correctDisplay}</span>
                         </div>
                         <p className="text-sm sm:text-base font-medium text-brand-navy">
                           {q.question_text}
@@ -464,7 +535,9 @@ export const AdminQuestionsView: React.FC<AdminQuestionsViewProps> = ({
                                     : 'border-brand-navy/15 bg-white text-brand-navy'
                                 }`}
                               >
-                                <span className="font-mono font-semibold shrink-0">{opt.key}.</span>
+                                {!isTF && (
+                                  <span className="font-mono font-semibold shrink-0">{opt.key}.</span>
+                                )}
                                 <span className="flex-1">{opt.text}</span>
                                 {isCorrect && (
                                   <CheckCircle2 className="w-4 h-4 text-white shrink-0 mt-0.5" />
@@ -528,6 +601,56 @@ export const AdminQuestionsView: React.FC<AdminQuestionsViewProps> = ({
             </div>
 
             <form onSubmit={handleSaveManual} className="mt-5 space-y-4">
+              {manualError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-lg border border-red-200 bg-red-50 text-red-800 text-xs sm:text-sm flex items-start gap-2"
+                >
+                  <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-red-700" />
+                  <span>{manualError}</span>
+                </div>
+              )}
+
+              <div>
+                <span className="block text-sm font-medium text-brand-navy mb-1.5">
+                  Question Type
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setManualType('multiple_choice');
+                      setManualError(null);
+                    }}
+                    className={`py-2 px-3 rounded-lg border text-xs sm:text-sm font-semibold transition-colors ${
+                      manualType === 'multiple_choice'
+                        ? 'border-brand-navy bg-brand-navy text-white'
+                        : 'border-brand-navy/25 bg-white text-brand-navy hover:border-brand-navy'
+                    }`}
+                  >
+                    Multiple choice (2–4 options)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setManualType('true_false');
+                      setManualError(null);
+                      setDraft((prev) => ({
+                        ...prev,
+                        correct_option: prev.correct_option === 'B' ? 'B' : 'A',
+                      }));
+                    }}
+                    className={`py-2 px-3 rounded-lg border text-xs sm:text-sm font-semibold transition-colors ${
+                      manualType === 'true_false'
+                        ? 'border-brand-navy bg-brand-navy text-white'
+                        : 'border-brand-navy/25 bg-white text-brand-navy hover:border-brand-navy'
+                    }`}
+                  >
+                    True / False
+                  </button>
+                </div>
+              </div>
+
               <div>
                 <label className="block text-sm font-medium text-brand-navy mb-1">
                   Question Text
@@ -542,49 +665,83 @@ export const AdminQuestionsView: React.FC<AdminQuestionsViewProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {(['A', 'B', 'C', 'D'] as OptionKey[]).map((key) => {
-                  const field = `option_${key.toLowerCase()}` as
-                    | 'option_a'
-                    | 'option_b'
-                    | 'option_c'
-                    | 'option_d';
-                  return (
-                    <div key={key}>
-                      <label className="block text-xs font-semibold text-brand-navy mb-1">
-                        Option {key}
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={draft[field]}
-                        onChange={(e) => setDraft({ ...draft, [field]: e.target.value })}
-                        placeholder={`Option ${key}`}
-                        className="w-full px-3 py-2 text-sm border border-brand-navy/25 rounded-lg text-brand-navy focus:outline-none focus:ring-2 focus:ring-brand-navy"
-                      />
-                    </div>
-                  );
-                })}
-              </div>
+              {manualType === 'multiple_choice' ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {(['A', 'B', 'C', 'D'] as OptionKey[]).map((key) => {
+                    const field = `option_${key.toLowerCase()}` as
+                      | 'option_a'
+                      | 'option_b'
+                      | 'option_c'
+                      | 'option_d';
+                    const isRequired = key === 'A' || key === 'B';
+                    return (
+                      <div key={key}>
+                        <label className="block text-xs font-semibold text-brand-navy mb-1">
+                          Option {key}{' '}
+                          {!isRequired && (
+                            <span className="font-normal text-brand-navy/55">(optional)</span>
+                          )}
+                        </label>
+                        <input
+                          type="text"
+                          required={isRequired}
+                          value={draft[field]}
+                          onChange={(e) => {
+                            const nextVal = e.target.value;
+                            setDraft((prev) => {
+                              const updated = { ...prev, [field]: nextVal };
+                              if (!nextVal.trim() && updated.correct_option === key) {
+                                updated.correct_option = 'A';
+                              }
+                              return updated;
+                            });
+                          }}
+                          placeholder={`Option ${key}`}
+                          className="w-full px-3 py-2 text-sm border border-brand-navy/25 rounded-lg text-brand-navy focus:outline-none focus:ring-2 focus:ring-brand-navy"
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="p-3 rounded-lg border border-brand-navy/15 bg-brand-surface text-xs text-brand-navy/80">
+                  Options will be saved automatically as <strong>True</strong> and{' '}
+                  <strong>False</strong>.
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <label className="block text-sm font-medium text-brand-navy mb-1">
                     Correct Answer
                   </label>
-                  <select
-                    aria-label="Correct Answer"
-                    value={draft.correct_option}
-                    onChange={(e) =>
-                      setDraft({ ...draft, correct_option: e.target.value as OptionKey })
-                    }
-                    className="w-full px-3 py-2 text-sm border border-brand-navy/25 rounded-lg bg-white text-brand-navy focus:outline-none focus:ring-2 focus:ring-brand-navy"
-                  >
-                    <option value="A">A</option>
-                    <option value="B">B</option>
-                    <option value="C">C</option>
-                    <option value="D">D</option>
-                  </select>
+                  {manualType === 'true_false' ? (
+                    <select
+                      aria-label="Correct Answer"
+                      value={draft.correct_option === 'B' ? 'B' : 'A'}
+                      onChange={(e) =>
+                        setDraft({ ...draft, correct_option: e.target.value as OptionKey })
+                      }
+                      className="w-full px-3 py-2 text-sm border border-brand-navy/25 rounded-lg bg-white text-brand-navy focus:outline-none focus:ring-2 focus:ring-brand-navy"
+                    >
+                      <option value="A">True</option>
+                      <option value="B">False</option>
+                    </select>
+                  ) : (
+                    <select
+                      aria-label="Correct Answer"
+                      value={draft.correct_option}
+                      onChange={(e) =>
+                        setDraft({ ...draft, correct_option: e.target.value as OptionKey })
+                      }
+                      className="w-full px-3 py-2 text-sm border border-brand-navy/25 rounded-lg bg-white text-brand-navy focus:outline-none focus:ring-2 focus:ring-brand-navy"
+                    >
+                      <option value="A">A</option>
+                      <option value="B">B</option>
+                      {draft.option_c.trim() && <option value="C">C</option>}
+                      {draft.option_d.trim() && <option value="D">D</option>}
+                    </select>
+                  )}
                 </div>
                 <div className="sm:col-span-2">
                   <label className="block text-sm font-medium text-brand-navy mb-1">

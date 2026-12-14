@@ -3,6 +3,7 @@ import { ArrowLeft, CheckCircle2, XCircle, AlertCircle } from 'lucide-react';
 import type { AttemptReviewPayload, OptionKey } from '../types/database';
 import { supabase } from '../lib/supabase';
 import { formatDateTime } from '../utils/dateUtils';
+import { isTrueFalseValues } from '../utils/questionParser';
 import { BrandLogo } from './BrandLogo';
 import { BrandFooter } from './BrandFooter';
 
@@ -146,17 +147,21 @@ export const AttemptReviewView: React.FC<AttemptReviewViewProps> = ({ attemptId,
         <section className="space-y-4">
           {review.questions.map((q, idx) => {
             const isCorrect = q.selected_option === q.correct_option;
-            const opts: Array<{ key: OptionKey; text: string }> = [
+            const isTF = isTrueFalseValues(q.option_a, q.option_b, q.option_c, q.option_d);
+            const rawOpts: Array<{ key: OptionKey; text: string }> = [
               { key: 'A', text: q.option_a },
               { key: 'B', text: q.option_b },
               { key: 'C', text: q.option_c },
               { key: 'D', text: q.option_d },
             ];
+            const opts = rawOpts.filter((opt) => opt.text.trim().length > 0);
 
             return (
               <div key={q.id} className="bg-brand-surface border border-brand-navy/15 rounded-xl p-5 space-y-3">
                 <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-mono text-brand-navy/65">Question {idx + 1}</span>
+                  <span className="font-mono text-brand-navy/65">
+                    Question {idx + 1} · {isTF ? 'True/False' : 'Multiple choice'}
+                  </span>
                   {isCorrect ? (
                     <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
                       <CheckCircle2 className="w-4 h-4" />
@@ -188,7 +193,7 @@ export const AttemptReviewView: React.FC<AttemptReviewViewProps> = ({ attemptId,
 
                     return (
                       <div key={opt.key} className={`px-3.5 py-2.5 rounded-lg border ${style}`}>
-                        <span className="font-mono font-semibold mr-2">{opt.key}.</span>
+                        {!isTF && <span className="font-mono font-semibold mr-2">{opt.key}.</span>}
                         <span>{opt.text}</span>
                         {picked && (
                           <span className="ml-2 text-xs opacity-80">(Your answer)</span>

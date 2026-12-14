@@ -13,6 +13,7 @@ import {
 import type { OptionKey, QuestionPublic, StartOrResumePayload } from '../types/database';
 import { supabase } from '../lib/supabase';
 import { formatCountdown } from '../utils/dateUtils';
+import { isTrueFalseValues } from '../utils/questionParser';
 import { BrandLogo } from './BrandLogo';
 import { BrandFooter } from './BrandFooter';
 
@@ -299,6 +300,17 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({ examId, onExitToDashboar
 
   const orderedOptionKeys: OptionKey[] =
     (currentQuestion && optionOrders[currentQuestion.id]) || ['A', 'B', 'C', 'D'];
+  const visibleOptionKeys = orderedOptionKeys.filter(
+    (key) => (optionTextMap[key] ?? '').trim().length > 0
+  );
+  const isTrueFalse = currentQuestion
+    ? isTrueFalseValues(
+        currentQuestion.option_a,
+        currentQuestion.option_b,
+        currentQuestion.option_c,
+        currentQuestion.option_d
+      )
+    : false;
   const displayLabels = ['A', 'B', 'C', 'D'];
 
   return (
@@ -429,7 +441,7 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({ examId, onExitToDashboar
               </h2>
 
               <div className="space-y-3" role="radiogroup" aria-label="Answer options">
-                {orderedOptionKeys.map((canonicalKey, idx) => {
+                {visibleOptionKeys.map((canonicalKey, idx) => {
                   const isSelected = answers[currentQuestion.id] === canonicalKey;
                   const displayLetter = displayLabels[idx] ?? canonicalKey;
 
@@ -446,15 +458,28 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({ examId, onExitToDashboar
                           : 'border-brand-navy/20 bg-white hover:border-brand-navy-hover text-brand-navy'
                       }`}
                     >
-                      <span
-                        className={`w-7 h-7 rounded-lg font-mono text-xs font-bold flex items-center justify-center shrink-0 border ${
-                          isSelected
-                            ? 'bg-brand-navy border-brand-navy text-white'
-                            : 'bg-brand-surface border-brand-navy/30 text-brand-navy'
-                        }`}
-                      >
-                        {displayLetter}
-                      </span>
+                      {isTrueFalse ? (
+                        <span
+                          aria-hidden="true"
+                          className={`mt-1 w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                            isSelected
+                              ? 'border-brand-navy bg-brand-navy'
+                              : 'border-brand-navy/40 bg-white'
+                          }`}
+                        >
+                          {isSelected && <span className="w-2 h-2 rounded-full bg-white" />}
+                        </span>
+                      ) : (
+                        <span
+                          className={`w-7 h-7 rounded-lg font-mono text-xs font-bold flex items-center justify-center shrink-0 border ${
+                            isSelected
+                              ? 'bg-brand-navy border-brand-navy text-white'
+                              : 'bg-brand-surface border-brand-navy/30 text-brand-navy'
+                          }`}
+                        >
+                          {displayLetter}
+                        </span>
+                      )}
                       <span className="text-sm sm:text-base pt-0.5 leading-snug">
                         {optionTextMap[canonicalKey]}
                       </span>

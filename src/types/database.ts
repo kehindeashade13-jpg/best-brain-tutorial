@@ -47,6 +47,8 @@ export interface QuestionAdmin extends QuestionPublic {
   explanation: string;
 }
 
+export type QuestionType = 'true_false' | 'multiple_choice';
+
 export interface QuestionDraft {
   question_text: string;
   option_a: string;
@@ -55,6 +57,19 @@ export interface QuestionDraft {
   option_d: string;
   correct_option: OptionKey;
   explanation: string;
+}
+
+export interface PreviewQuestionItem {
+  id: string;
+  question_type: QuestionType;
+  question_text: string;
+  option_a: string;
+  option_b: string;
+  option_c: string;
+  option_d: string;
+  correct_option: OptionKey | null;
+  explanation: string;
+  parseError?: string | null;
 }
 
 export interface StudentDashboardAttempt {

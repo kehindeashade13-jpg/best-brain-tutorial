@@ -12,6 +12,7 @@ import type { AdminSubmissionDetail, AdminSubmissionRow, Exam, OptionKey } from 
 import { supabase } from '../lib/supabase';
 import { exportSubmissionsToCsv } from '../utils/csvExport';
 import { formatDateTime } from '../utils/dateUtils';
+import { isTrueFalseValues } from '../utils/questionParser';
 
 interface AdminSubmissionsViewProps {
   exams: Exam[];
@@ -420,16 +421,20 @@ export const AdminSubmissionsView: React.FC<AdminSubmissionsViewProps> = ({
               ) : (
                 detail.questions.map((q, idx) => {
                   const isCorrect = q.selected_option === q.correct_option;
-                  const opts: Array<{ key: OptionKey; text: string }> = [
+                  const isTF = isTrueFalseValues(q.option_a, q.option_b, q.option_c, q.option_d);
+                  const rawOpts: Array<{ key: OptionKey; text: string }> = [
                     { key: 'A', text: q.option_a },
                     { key: 'B', text: q.option_b },
                     { key: 'C', text: q.option_c },
                     { key: 'D', text: q.option_d },
                   ];
+                  const opts = rawOpts.filter((opt) => opt.text.trim().length > 0);
                   return (
                     <div key={q.id} className="p-4 rounded-xl border border-brand-navy/15 bg-brand-surface space-y-2.5">
                       <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="font-mono text-brand-navy/65">Question {idx + 1}</span>
+                        <span className="font-mono text-brand-navy/65">
+                          Question {idx + 1} · {isTF ? 'True/False' : 'Multiple choice'}
+                        </span>
                         {isCorrect ? (
                           <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
                             <CheckCircle2 className="w-3.5 h-3.5" />
@@ -457,7 +462,7 @@ export const AdminSubmissionsView: React.FC<AdminSubmissionsViewProps> = ({
                           }
                           return (
                             <div key={opt.key} className={`px-3 py-2 rounded-lg border ${style}`}>
-                              <span className="font-mono font-semibold mr-1.5">{opt.key}.</span>
+                              {!isTF && <span className="font-mono font-semibold mr-1.5">{opt.key}.</span>}
                               <span>{opt.text}</span>
                               {selected && (
                                 <span className="ml-2 text-[11px] uppercase tracking-wide opacity-75">

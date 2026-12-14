@@ -1,34 +1,42 @@
 import React, { useState } from 'react';
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
   Eye,
   FileSpreadsheet,
+  Pencil,
   Plus,
   Trash2,
 } from 'lucide-react';
-import type { OptionKey, QuestionDraft } from '../types/database';
+import type {
+  OptionKey,
+  PreviewQuestionItem,
+  QuestionDraft,
+  QuestionType,
+} from '../types/database';
 import {
+  createPreviewItemId,
   downloadSampleQuestionsCsv,
+  getPreviewItemError,
   parseQuestionsInput,
+  toQuestionDraft,
 } from '../utils/questionParser';
 
 export interface QuestionComposerState {
   rawInput: string;
-  parsedQuestions: QuestionDraft[];
-  manualQuestions: QuestionDraft[];
-  errors: string[];
-  totalDetected: number;
+  parsedItems: PreviewQuestionItem[];
+  manualItems: PreviewQuestionItem[];
+  noticeError: string | null;
   hasPreviewed: boolean;
 }
 
 export function createEmptyComposerState(): QuestionComposerState {
   return {
     rawInput: '',
-    parsedQuestions: [],
-    manualQuestions: [],
-    errors: [],
-    totalDetected: 0,
+    parsedItems: [],
+    manualItems: [],
+    noticeError: null,
     hasPreviewed: false,
   };
 }
@@ -37,36 +45,36 @@ export function resolveComposerForSave(state: QuestionComposerState):
   | { ok: true; items: QuestionDraft[] }
   | { ok: false; nextState: QuestionComposerState; message: string } {
   const trimmed = state.rawInput.trim();
-  let parsed = state.parsedQuestions;
-  let errors = state.errors;
-  let totalDetected = state.totalDetected;
+  let parsedItems = state.parsedItems;
   let hasPreviewed = state.hasPreviewed;
 
   if (trimmed && !state.hasPreviewed) {
     const res = parseQuestionsInput(trimmed);
-    parsed = res.questions;
-    errors = res.errors;
-    totalDetected = res.totalRows;
+    parsedItems = res.items;
     hasPreviewed = true;
   }
 
-  if (errors.length > 0) {
+  const combined = [...parsedItems, ...state.manualItems];
+  const invalidCount = combined.filter((item) => getPreviewItemError(item) !== null).length;
+
+  if (invalidCount > 0) {
     return {
       ok: false,
       nextState: {
         ...state,
-        parsedQuestions: parsed,
-        errors,
-        totalDetected,
+        parsedItems,
         hasPreviewed,
+        noticeError: `${invalidCount} ${
+          invalidCount === 1 ? 'question has' : 'questions have'
+        } errors in the preview below. Fix or remove them before saving.`,
       },
-      message: 'Please fix the highlighted question errors in the Questions section before saving.',
+      message: 'Fix the highlighted question errors in the preview cards before saving.',
     };
   }
 
   return {
     ok: true,
-    items: [...parsed, ...state.manualQuestions],
+    items: combined.map(toQuestionDraft),
   };
 }
 
@@ -79,7 +87,19 @@ interface QuestionComposerSectionProps {
   subtitle?: string;
 }
 
-const emptyManualDraft: QuestionDraft = {
+interface ManualFormState {
+  question_type: QuestionType;
+  question_text: string;
+  option_a: string;
+  option_b: string;
+  option_c: string;
+  option_d: string;
+  correct_option: OptionKey;
+  explanation: string;
+}
+
+const emptyManualForm: ManualFormState = {
+  question_type: 'multiple_choice',
   question_text: '',
   option_a: '',
   option_b: '',
@@ -95,23 +115,32 @@ export const QuestionComposerSection: React.FC<QuestionComposerSectionProps> = (
   onSaveQuestions,
   saving = false,
   heading = 'Questions',
-  subtitle = 'Paste question blocks, upload a CSV file, or add questions manually one at a time.',
+  subtitle = 'Paste numbered questions, upload a CSV file, or add questions manually.',
 }) => {
   const [manualOpen, setManualOpen] = useState(false);
-  const [manualDraft, setManualDraft] = useState<QuestionDraft>(emptyManualDraft);
+  const [manualForm, setManualForm] = useState<ManualFormState>(emptyManualForm);
   const [manualError, setManualError] = useState<string | null>(null);
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
+  const [editingCardId, setEditingCardId] = useState<string | null>(null);
 
-  const totalReady = state.parsedQuestions.length + state.manualQuestions.length;
+  const combinedItems: Array<{ source: 'parsed' | 'manual'; item: PreviewQuestionItem }> = [
+    ...state.parsedItems.map((item) => ({ source: 'parsed' as const, item })),
+    ...state.manualItems.map((item) => ({ source: 'manual' as const, item })),
+  ];
+
+  const totalCount = combinedItems.length;
+  const validCount = combinedItems.filter(
+    ({ item }) => getPreviewItemError(item) === null
+  ).length;
+  const errorCount = totalCount - validCount;
 
   const handleRawChange = (val: string) => {
     onChange({
       ...state,
       rawInput: val,
       hasPreviewed: false,
-      errors: val.trim() ? state.errors : [],
-      parsedQuestions: val.trim() ? state.parsedQuestions : [],
-      totalDetected: val.trim() ? state.totalDetected : 0,
+      noticeError: null,
+      parsedItems: val.trim() ? state.parsedItems : [],
     });
   };
 
@@ -120,21 +149,26 @@ export const QuestionComposerSection: React.FC<QuestionComposerSectionProps> = (
     if (!trimmed) {
       onChange({
         ...state,
-        parsedQuestions: [],
-        errors: state.manualQuestions.length === 0 ? ['Paste questions or upload a CSV file to preview.'] : [],
-        totalDetected: 0,
+        parsedItems: [],
         hasPreviewed: true,
+        noticeError:
+          state.manualItems.length === 0
+            ? 'Paste questions or upload a CSV file to preview.'
+            : null,
       });
       return;
     }
 
     const res = parseQuestionsInput(trimmed);
+    setEditingCardId(null);
     onChange({
       ...state,
-      parsedQuestions: res.questions,
-      errors: res.errors,
-      totalDetected: res.totalRows,
+      parsedItems: res.items,
       hasPreviewed: true,
+      noticeError:
+        res.items.length === 0
+          ? 'No questions were detected. Number each question (e.g. 1) or 2.) or check your CSV.'
+          : null,
     });
   };
 
@@ -146,13 +180,14 @@ export const QuestionComposerSection: React.FC<QuestionComposerSectionProps> = (
     reader.onload = () => {
       const content = typeof reader.result === 'string' ? reader.result : '';
       const res = parseQuestionsInput(content);
+      setEditingCardId(null);
       onChange({
         ...state,
         rawInput: content,
-        parsedQuestions: res.questions,
-        errors: res.errors,
-        totalDetected: res.totalRows,
+        parsedItems: res.items,
         hasPreviewed: true,
+        noticeError:
+          res.items.length === 0 ? 'No question rows were found in the uploaded CSV.' : null,
       });
     };
     reader.readAsText(file);
@@ -161,54 +196,146 @@ export const QuestionComposerSection: React.FC<QuestionComposerSectionProps> = (
 
   const handleAddManualQuestion = () => {
     setManualError(null);
-    const qText = manualDraft.question_text.trim();
-    const optA = manualDraft.option_a.trim();
-    const optB = manualDraft.option_b.trim();
-    const optC = manualDraft.option_c.trim();
-    const optD = manualDraft.option_d.trim();
-
-    if (!qText || !optA || !optB || !optC || !optD) {
-      setManualError('Enter the question text and all four options (A to D).');
+    const qText = manualForm.question_text.trim();
+    if (!qText) {
+      setManualError('Enter the question text.');
       return;
     }
 
+    if (manualForm.question_type === 'true_false') {
+      const tfCorrect: OptionKey = manualForm.correct_option === 'B' ? 'B' : 'A';
+      const newItem: PreviewQuestionItem = {
+        id: createPreviewItemId(),
+        question_type: 'true_false',
+        question_text: qText,
+        option_a: 'True',
+        option_b: 'False',
+        option_c: '',
+        option_d: '',
+        correct_option: tfCorrect,
+        explanation: manualForm.explanation.trim(),
+        parseError: null,
+      };
+      onChange({
+        ...state,
+        manualItems: [...state.manualItems, newItem],
+        noticeError: null,
+      });
+      setManualForm(emptyManualForm);
+      setManualOpen(false);
+      return;
+    }
+
+    const optA = manualForm.option_a.trim();
+    const optB = manualForm.option_b.trim();
+    const optC = manualForm.option_c.trim();
+    const optD = manualForm.option_d.trim();
+
+    if (!optA || !optB) {
+      setManualError('Multiple choice questions require at least Option A and Option B.');
+      return;
+    }
+    if (!optC && optD) {
+      setManualError('Fill Option C before adding Option D.');
+      return;
+    }
+
+    const optMap: Record<OptionKey, string> = { A: optA, B: optB, C: optC, D: optD };
+    if (!optMap[manualForm.correct_option]) {
+      setManualError(`Answer ${manualForm.correct_option} is not one of the filled options.`);
+      return;
+    }
+
+    const newItem: PreviewQuestionItem = {
+      id: createPreviewItemId(),
+      question_type: 'multiple_choice',
+      question_text: qText,
+      option_a: optA,
+      option_b: optB,
+      option_c: optC,
+      option_d: optD,
+      correct_option: manualForm.correct_option,
+      explanation: manualForm.explanation.trim(),
+      parseError: null,
+    };
+
     onChange({
       ...state,
-      manualQuestions: [
-        ...state.manualQuestions,
-        {
-          question_text: qText,
-          option_a: optA,
-          option_b: optB,
-          option_c: optC,
-          option_d: optD,
-          correct_option: manualDraft.correct_option,
-          explanation: manualDraft.explanation.trim(),
-        },
-      ],
+      manualItems: [...state.manualItems, newItem],
+      noticeError: null,
     });
-    setManualDraft(emptyManualDraft);
+    setManualForm(emptyManualForm);
     setManualOpen(false);
   };
 
-  const handleRemoveParsed = (idx: number) => {
-    onChange({
-      ...state,
-      parsedQuestions: state.parsedQuestions.filter((_, i) => i !== idx),
-    });
+  const updateCardItem = (
+    source: 'parsed' | 'manual',
+    id: string,
+    updater: (prev: PreviewQuestionItem) => PreviewQuestionItem
+  ) => {
+    if (source === 'parsed') {
+      onChange({
+        ...state,
+        noticeError: null,
+        parsedItems: state.parsedItems.map((it) => (it.id === id ? updater(it) : it)),
+      });
+    } else {
+      onChange({
+        ...state,
+        noticeError: null,
+        manualItems: state.manualItems.map((it) => (it.id === id ? updater(it) : it)),
+      });
+    }
   };
 
-  const handleRemoveManual = (idx: number) => {
-    onChange({
-      ...state,
-      manualQuestions: state.manualQuestions.filter((_, i) => i !== idx),
-    });
+  const removeCardItem = (source: 'parsed' | 'manual', id: string) => {
+    if (editingCardId === id) {
+      setEditingCardId(null);
+    }
+    if (source === 'parsed') {
+      onChange({
+        ...state,
+        noticeError: null,
+        parsedItems: state.parsedItems.filter((it) => it.id !== id),
+      });
+    } else {
+      onChange({
+        ...state,
+        noticeError: null,
+        manualItems: state.manualItems.filter((it) => it.id !== id),
+      });
+    }
   };
 
-  const combinedPreview: Array<{ source: 'parsed' | 'manual'; index: number; item: QuestionDraft }> = [
-    ...state.parsedQuestions.map((item, index) => ({ source: 'parsed' as const, index, item })),
-    ...state.manualQuestions.map((item, index) => ({ source: 'manual' as const, index, item })),
-  ];
+  const switchCardType = (
+    source: 'parsed' | 'manual',
+    item: PreviewQuestionItem,
+    nextType: QuestionType
+  ) => {
+    if (item.question_type === nextType) return;
+    updateCardItem(source, item.id, (prev) => {
+      if (nextType === 'true_false') {
+        return {
+          ...prev,
+          question_type: 'true_false',
+          option_a: 'True',
+          option_b: 'False',
+          option_c: '',
+          option_d: '',
+          correct_option:
+            prev.correct_option === 'A' || prev.correct_option === 'B'
+              ? prev.correct_option
+              : null,
+          parseError: null,
+        };
+      }
+      return {
+        ...prev,
+        question_type: 'multiple_choice',
+        parseError: null,
+      };
+    });
+  };
 
   return (
     <div className="pt-4 border-t border-brand-navy/15 space-y-4">
@@ -218,7 +345,7 @@ export const QuestionComposerSection: React.FC<QuestionComposerSectionProps> = (
           <p className="text-xs text-brand-navy/70 mt-0.5">{subtitle}</p>
         </div>
         <span className="text-xs font-mono font-semibold text-brand-navy tabular-nums">
-          Total ready: {totalReady}
+          Ready: {validCount} {validCount === 1 ? 'question' : 'questions'}
         </span>
       </div>
 
@@ -250,20 +377,21 @@ export const QuestionComposerSection: React.FC<QuestionComposerSectionProps> = (
         </div>
 
         <div className="p-2.5 rounded-lg bg-white border border-brand-navy/15 text-[11px] leading-relaxed text-brand-navy/80 font-mono whitespace-pre-wrap">
-          {`Q: Which bone is the longest in the human body?\nA) Humerus\nB) Femur\nC) Tibia\nD) Fibula\nAnswer: B\nExplanation: The femur is the longest bone.`}
+          {`1) Which bone is the longest in the human body?\na. Humerus\nb. Femur\nc. Tibia\nd. Fibula\nAns: B\n2. The human heart has four chambers.\nAnswer: true (L4-S2)`}
         </div>
 
         <textarea
           rows={6}
           value={state.rawInput}
           onChange={(e) => handleRawChange(e.target.value)}
-          placeholder="Paste questions here (separated by a blank line) or upload a CSV with columns: question_text, option_a, option_b, option_c, option_d, correct_option, explanation"
+          placeholder="Paste numbered questions (1), 2., 10:), True/False questions, or upload a CSV file..."
           className="w-full px-3 py-2.5 text-xs font-mono bg-white border border-brand-navy/25 rounded-lg text-brand-navy focus:outline-none focus:ring-2 focus:ring-brand-navy"
         />
 
         {uploadedFileName && (
           <div className="text-xs text-brand-navy/70">
-            Loaded file: <span className="font-mono font-medium text-brand-navy">{uploadedFileName}</span>
+            Loaded file:{' '}
+            <span className="font-mono font-medium text-brand-navy">{uploadedFileName}</span>
           </div>
         )}
 
@@ -291,47 +419,67 @@ export const QuestionComposerSection: React.FC<QuestionComposerSectionProps> = (
             </button>
           </div>
 
-          {state.hasPreviewed && (
-            <span className="text-xs text-brand-navy/80 tabular-nums">
-              Parsed: <strong className="text-brand-navy">{state.parsedQuestions.length}</strong> of{' '}
-              {state.totalDetected} {state.totalDetected === 1 ? 'question' : 'questions'}
+          {(state.hasPreviewed || totalCount > 0) && (
+            <span className="text-xs font-medium text-brand-navy tabular-nums">
+              Parsed: <strong className="font-bold">{validCount}</strong> of{' '}
+              <strong className="font-bold">{totalCount}</strong>{' '}
+              {totalCount === 1 ? 'question' : 'questions'}
             </span>
           )}
         </div>
       </div>
 
-      {/* Validation Errors */}
-      {state.errors.length > 0 && (
+      {/* Notice / Global Validation Alert */}
+      {state.noticeError && (
         <div
           role="alert"
-          className="p-3.5 rounded-lg border border-red-200 bg-red-50 text-xs text-red-800 space-y-1.5 max-h-40 overflow-y-auto"
+          className="p-3 rounded-lg border border-red-200 bg-red-50 text-xs text-red-800 flex items-start gap-2"
         >
-          <div className="flex items-center gap-1.5 font-semibold text-red-900">
-            <AlertCircle className="w-4 h-4 shrink-0 text-red-700" />
-            <span>
-              {state.errors.length} {state.errors.length === 1 ? 'issue' : 'issues'} found — fix and click Preview again:
-            </span>
-          </div>
-          {state.errors.map((err, i) => (
-            <div key={i} className="pl-5">
-              {err}
-            </div>
-          ))}
+          <AlertCircle className="w-4 h-4 shrink-0 text-red-700 mt-0.5" />
+          <span>{state.noticeError}</span>
         </div>
       )}
 
       {/* Manual Single Question Sub-form (div-based to avoid nested forms) */}
       {manualOpen && (
         <div className="p-4 rounded-xl bg-white border border-brand-navy/25 space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h4 className="text-sm font-bold text-brand-navy">Add question manually</h4>
-            <button
-              type="button"
-              onClick={() => setManualOpen(false)}
-              className="text-xs font-medium text-brand-navy/70 hover:text-brand-navy"
-            >
-              Close
-            </button>
+            <div className="inline-flex p-0.5 bg-brand-surface border border-brand-navy/15 rounded-lg">
+              <button
+                type="button"
+                onClick={() =>
+                  setManualForm((prev) => ({
+                    ...prev,
+                    question_type: 'multiple_choice',
+                  }))
+                }
+                className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${
+                  manualForm.question_type === 'multiple_choice'
+                    ? 'bg-brand-navy text-white'
+                    : 'text-brand-navy'
+                }`}
+              >
+                Multiple choice
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setManualForm((prev) => ({
+                    ...prev,
+                    question_type: 'true_false',
+                    correct_option: prev.correct_option === 'B' ? 'B' : 'A',
+                  }))
+                }
+                className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${
+                  manualForm.question_type === 'true_false'
+                    ? 'bg-brand-navy text-white'
+                    : 'text-brand-navy'
+                }`}
+              >
+                True/False
+              </button>
+            </div>
           </div>
 
           {manualError && (
@@ -344,36 +492,39 @@ export const QuestionComposerSection: React.FC<QuestionComposerSectionProps> = (
             <label className="block text-xs font-semibold text-brand-navy mb-1">Question</label>
             <textarea
               rows={2}
-              value={manualDraft.question_text}
-              onChange={(e) => setManualDraft({ ...manualDraft, question_text: e.target.value })}
+              value={manualForm.question_text}
+              onChange={(e) => setManualForm({ ...manualForm, question_text: e.target.value })}
               placeholder="Enter question text..."
               className="w-full px-3 py-2 text-sm border border-brand-navy/25 rounded-lg text-brand-navy focus:outline-none focus:ring-2 focus:ring-brand-navy"
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {(['A', 'B', 'C', 'D'] as OptionKey[]).map((key) => {
-              const field = `option_${key.toLowerCase()}` as
-                | 'option_a'
-                | 'option_b'
-                | 'option_c'
-                | 'option_d';
-              return (
-                <div key={key}>
-                  <label className="block text-xs font-semibold text-brand-navy mb-1">
-                    Option {key}
-                  </label>
-                  <input
-                    type="text"
-                    value={manualDraft[field]}
-                    onChange={(e) => setManualDraft({ ...manualDraft, [field]: e.target.value })}
-                    placeholder={`Option ${key}`}
-                    className="w-full px-3 py-2 text-sm border border-brand-navy/25 rounded-lg text-brand-navy focus:outline-none focus:ring-2 focus:ring-brand-navy"
-                  />
-                </div>
-              );
-            })}
-          </div>
+          {manualForm.question_type === 'multiple_choice' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {(['A', 'B', 'C', 'D'] as OptionKey[]).map((key) => {
+                const field = `option_${key.toLowerCase()}` as
+                  | 'option_a'
+                  | 'option_b'
+                  | 'option_c'
+                  | 'option_d';
+                const isOptional = key === 'C' || key === 'D';
+                return (
+                  <div key={key}>
+                    <label className="block text-xs font-semibold text-brand-navy mb-1">
+                      Option {key} {isOptional ? '(optional)' : ''}
+                    </label>
+                    <input
+                      type="text"
+                      value={manualForm[field]}
+                      onChange={(e) => setManualForm({ ...manualForm, [field]: e.target.value })}
+                      placeholder={`Option ${key}`}
+                      className="w-full px-3 py-2 text-sm border border-brand-navy/25 rounded-lg text-brand-navy focus:outline-none focus:ring-2 focus:ring-brand-navy"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
@@ -382,16 +533,25 @@ export const QuestionComposerSection: React.FC<QuestionComposerSectionProps> = (
               </label>
               <select
                 aria-label="Manual correct answer"
-                value={manualDraft.correct_option}
+                value={manualForm.correct_option}
                 onChange={(e) =>
-                  setManualDraft({ ...manualDraft, correct_option: e.target.value as OptionKey })
+                  setManualForm({ ...manualForm, correct_option: e.target.value as OptionKey })
                 }
                 className="w-full px-3 py-2 text-sm border border-brand-navy/25 rounded-lg bg-white text-brand-navy focus:outline-none focus:ring-2 focus:ring-brand-navy"
               >
-                <option value="A">A</option>
-                <option value="B">B</option>
-                <option value="C">C</option>
-                <option value="D">D</option>
+                {manualForm.question_type === 'true_false' ? (
+                  <>
+                    <option value="A">True</option>
+                    <option value="B">False</option>
+                  </>
+                ) : (
+                  <>
+                    <option value="A">A</option>
+                    <option value="B">B</option>
+                    <option value="C">C</option>
+                    <option value="D">D</option>
+                  </>
+                )}
               </select>
             </div>
             <div className="sm:col-span-2">
@@ -400,8 +560,8 @@ export const QuestionComposerSection: React.FC<QuestionComposerSectionProps> = (
               </label>
               <input
                 type="text"
-                value={manualDraft.explanation}
-                onChange={(e) => setManualDraft({ ...manualDraft, explanation: e.target.value })}
+                value={manualForm.explanation}
+                onChange={(e) => setManualForm({ ...manualForm, explanation: e.target.value })}
                 placeholder="Shown to students after results are released"
                 className="w-full px-3 py-2 text-sm border border-brand-navy/25 rounded-lg text-brand-navy focus:outline-none focus:ring-2 focus:ring-brand-navy"
               />
@@ -412,7 +572,7 @@ export const QuestionComposerSection: React.FC<QuestionComposerSectionProps> = (
             <button
               type="button"
               onClick={() => {
-                setManualDraft(emptyManualDraft);
+                setManualForm(emptyManualForm);
                 setManualOpen(false);
               }}
               className="px-3.5 py-2 text-xs font-medium text-brand-navy bg-white border border-brand-navy hover:bg-brand-navy-hover hover:text-white hover:border-brand-navy-hover rounded-lg transition-colors"
@@ -430,64 +590,312 @@ export const QuestionComposerSection: React.FC<QuestionComposerSectionProps> = (
         </div>
       )}
 
-      {/* Preview List */}
-      {combinedPreview.length > 0 && (
-        <div className="space-y-2">
-          <div className="flex items-center justify-between text-xs font-semibold text-brand-navy tabular-nums">
+      {/* Editable Preview Cards */}
+      {totalCount > 0 && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-brand-navy tabular-nums">
             <span className="inline-flex items-center gap-1.5">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
-              Preview ({combinedPreview.length}{' '}
-              {combinedPreview.length === 1 ? 'question' : 'questions'})
+              {errorCount === 0 ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-700" />
+              ) : (
+                <AlertCircle className="w-4 h-4 text-red-700" />
+              )}
+              <span>
+                Parsed: {validCount} of {totalCount}{' '}
+                {totalCount === 1 ? 'question' : 'questions'}
+                {errorCount > 0
+                  ? ` (${errorCount} ${errorCount === 1 ? 'needs' : 'need'} attention)`
+                  : ''}
+              </span>
             </span>
           </div>
-          <div className="border border-brand-navy/15 rounded-lg overflow-hidden max-h-60 overflow-y-auto divide-y divide-brand-navy/10 bg-white">
-            {combinedPreview.map((entry, idx) => (
-              <div key={`${entry.source}-${entry.index}`} className="p-3 text-xs flex items-start justify-between gap-3">
-                <div className="space-y-1 min-w-0 flex-1">
-                  <div className="font-semibold text-brand-navy">
-                    <span className="font-mono text-brand-navy/60 mr-1.5 tabular-nums">
-                      {idx + 1}.
-                    </span>
-                    {entry.item.question_text}
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-0.5 text-brand-navy/80">
-                    <div>
-                      <span className="font-mono font-semibold">A)</span> {entry.item.option_a}
-                    </div>
-                    <div>
-                      <span className="font-mono font-semibold">B)</span> {entry.item.option_b}
-                    </div>
-                    <div>
-                      <span className="font-mono font-semibold">C)</span> {entry.item.option_c}
-                    </div>
-                    <div>
-                      <span className="font-mono font-semibold">D)</span> {entry.item.option_d}
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-brand-navy/75">
-                    <span>
-                      Answer:{' '}
-                      <strong className="font-mono text-brand-navy">{entry.item.correct_option}</strong>
-                    </span>
-                    {entry.item.explanation && (
-                      <span>Explanation: {entry.item.explanation}</span>
-                    )}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    entry.source === 'parsed'
-                      ? handleRemoveParsed(entry.index)
-                      : handleRemoveManual(entry.index)
-                  }
-                  aria-label={`Remove question ${idx + 1}`}
-                  className="p-1.5 text-brand-navy/60 hover:text-red-700 rounded-lg transition-colors shrink-0"
+
+          <div className="space-y-3 max-h-[28rem] overflow-y-auto pr-1">
+            {combinedItems.map(({ source, item }, idx) => {
+              const cardError = getPreviewItemError(item);
+              const isEditing = editingCardId === item.id || cardError !== null;
+              const isTF = item.question_type === 'true_false';
+
+              const nonEmptyMcqOptions: Array<{ key: OptionKey; text: string }> = [
+                { key: 'A' as OptionKey, text: item.option_a },
+                { key: 'B' as OptionKey, text: item.option_b },
+                { key: 'C' as OptionKey, text: item.option_c },
+                { key: 'D' as OptionKey, text: item.option_d },
+              ].filter((o) => o.text.trim().length > 0);
+
+              return (
+                <div
+                  key={item.id}
+                  className={`rounded-xl border p-4 space-y-3 transition-colors ${
+                    cardError
+                      ? 'border-red-300 bg-red-50/40'
+                      : 'border-brand-navy/20 bg-white'
+                  }`}
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ))}
+                  {/* Card Top Bar */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-mono font-bold text-brand-navy tabular-nums">
+                        Q{idx + 1}
+                      </span>
+                      <span className="px-2 py-0.5 rounded border border-brand-navy/20 bg-brand-surface text-brand-navy font-medium">
+                        {isTF ? 'True/False' : 'Multiple choice'}
+                      </span>
+                      {cardError ? (
+                        <span className="inline-flex items-center gap-1 font-semibold text-red-700">
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                          <span>{cardError}</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>Valid</span>
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {!cardError && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingCardId(isEditing ? null : item.id)
+                          }
+                          aria-label={isEditing ? `Done editing question ${idx + 1}` : `Edit question ${idx + 1}`}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-brand-navy bg-white border border-brand-navy/25 hover:bg-brand-navy-hover hover:text-white rounded-lg transition-colors"
+                        >
+                          {isEditing ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" />
+                              <span>Done</span>
+                            </>
+                          ) : (
+                            <>
+                              <Pencil className="w-3.5 h-3.5" />
+                              <span>Edit</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => removeCardItem(source, item.id)}
+                        aria-label={`Delete question ${idx + 1}`}
+                        className="p-1.5 text-brand-navy/70 bg-white border border-brand-navy/20 hover:bg-red-700 hover:text-white hover:border-red-700 rounded-lg transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {isEditing ? (
+                    <div className="space-y-3 pt-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-brand-navy">
+                          Question Type
+                        </span>
+                        <div className="inline-flex p-0.5 bg-brand-surface border border-brand-navy/15 rounded-lg">
+                          <button
+                            type="button"
+                            onClick={() => switchCardType(source, item, 'multiple_choice')}
+                            className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${
+                              !isTF ? 'bg-brand-navy text-white' : 'text-brand-navy'
+                            }`}
+                          >
+                            Multiple choice
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => switchCardType(source, item, 'true_false')}
+                            className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors ${
+                              isTF ? 'bg-brand-navy text-white' : 'text-brand-navy'
+                            }`}
+                          >
+                            True/False
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-brand-navy mb-1">
+                          Question Text
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={item.question_text}
+                          onChange={(e) =>
+                            updateCardItem(source, item.id, (prev) => ({
+                              ...prev,
+                              question_text: e.target.value,
+                              parseError: null,
+                            }))
+                          }
+                          placeholder="Enter question text..."
+                          className="w-full px-3 py-1.5 text-xs sm:text-sm bg-white border border-brand-navy/25 rounded-lg text-brand-navy focus:outline-none focus:ring-2 focus:ring-brand-navy"
+                        />
+                      </div>
+
+                      {!isTF && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {(['A', 'B', 'C', 'D'] as OptionKey[]).map((key) => {
+                            const field = `option_${key.toLowerCase()}` as
+                              | 'option_a'
+                              | 'option_b'
+                              | 'option_c'
+                              | 'option_d';
+                            return (
+                              <div key={key}>
+                                <label className="block text-[11px] font-semibold text-brand-navy mb-0.5">
+                                  Option {key} {key === 'C' || key === 'D' ? '(optional)' : ''}
+                                </label>
+                                <input
+                                  type="text"
+                                  value={item[field]}
+                                  onChange={(e) =>
+                                    updateCardItem(source, item.id, (prev) => ({
+                                      ...prev,
+                                      [field]: e.target.value,
+                                      parseError: null,
+                                    }))
+                                  }
+                                  placeholder={`Option ${key}`}
+                                  className="w-full px-2.5 py-1.5 text-xs bg-white border border-brand-navy/25 rounded-lg text-brand-navy focus:outline-none focus:ring-2 focus:ring-brand-navy"
+                                />
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-brand-navy mb-0.5">
+                            Correct Answer
+                          </label>
+                          <select
+                            aria-label={`Correct answer for question ${idx + 1}`}
+                            value={item.correct_option ?? ''}
+                            onChange={(e) => {
+                              const val = e.target.value as OptionKey | '';
+                              updateCardItem(source, item.id, (prev) => ({
+                                ...prev,
+                                correct_option: val ? (val as OptionKey) : null,
+                                parseError: null,
+                              }));
+                            }}
+                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-brand-navy/25 rounded-lg text-brand-navy focus:outline-none focus:ring-2 focus:ring-brand-navy"
+                          >
+                            <option value="">Select answer...</option>
+                            {isTF ? (
+                              <>
+                                <option value="A">True</option>
+                                <option value="B">False</option>
+                              </>
+                            ) : (
+                              (['A', 'B', 'C', 'D'] as OptionKey[]).map((key) => {
+                                const field = `option_${key.toLowerCase()}` as
+                                  | 'option_a'
+                                  | 'option_b'
+                                  | 'option_c'
+                                  | 'option_d';
+                                if (!item[field].trim()) return null;
+                                return (
+                                  <option key={key} value={key}>
+                                    {key} — {item[field].trim().slice(0, 28)}
+                                  </option>
+                                );
+                              })
+                            )}
+                          </select>
+                        </div>
+
+                        <div className="sm:col-span-2">
+                          <label className="block text-[11px] font-semibold text-brand-navy mb-0.5">
+                            Explanation (optional)
+                          </label>
+                          <input
+                            type="text"
+                            value={item.explanation}
+                            onChange={(e) =>
+                              updateCardItem(source, item.id, (prev) => ({
+                                ...prev,
+                                explanation: e.target.value,
+                              }))
+                            }
+                            placeholder="Optional explanation..."
+                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-brand-navy/25 rounded-lg text-brand-navy focus:outline-none focus:ring-2 focus:ring-brand-navy"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-2 text-xs">
+                      <p className="text-sm font-medium text-brand-navy">{item.question_text}</p>
+
+                      {isTF ? (
+                        <div className="grid grid-cols-2 gap-2 max-w-xs">
+                          {(['A', 'B'] as OptionKey[]).map((key) => {
+                            const label = key === 'A' ? 'True' : 'False';
+                            const isCorrect = item.correct_option === key;
+                            return (
+                              <div
+                                key={key}
+                                className={`px-3 py-1.5 rounded-lg border flex items-center justify-between gap-2 ${
+                                  isCorrect
+                                    ? 'border-brand-navy bg-brand-navy text-white font-semibold'
+                                    : 'border-brand-navy/15 bg-brand-surface text-brand-navy'
+                                }`}
+                              >
+                                <span>{label}</span>
+                                {isCorrect && <Check className="w-3.5 h-3.5 shrink-0" />}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {nonEmptyMcqOptions.map((opt) => {
+                            const isCorrect = item.correct_option === opt.key;
+                            return (
+                              <div
+                                key={opt.key}
+                                className={`px-3 py-1.5 rounded-lg border flex items-start gap-2 ${
+                                  isCorrect
+                                    ? 'border-brand-navy bg-brand-navy text-white font-medium'
+                                    : 'border-brand-navy/15 bg-brand-surface text-brand-navy'
+                                }`}
+                              >
+                                <span className="font-mono font-semibold shrink-0">{opt.key}.</span>
+                                <span className="flex-1 break-words">{opt.text}</span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-brand-navy/75 pt-0.5">
+                        <span>
+                          Correct Answer:{' '}
+                          <strong className="font-semibold text-brand-navy">
+                            {isTF
+                              ? item.correct_option === 'A'
+                                ? 'True'
+                                : 'False'
+                              : item.correct_option}
+                          </strong>
+                        </span>
+                        {item.explanation && (
+                          <span>
+                            <strong className="font-semibold text-brand-navy">Explanation:</strong>{' '}
+                            {item.explanation}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
@@ -497,7 +905,7 @@ export const QuestionComposerSection: React.FC<QuestionComposerSectionProps> = (
         <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
           <button
             type="button"
-            disabled={saving || (totalReady === 0 && !state.rawInput.trim())}
+            disabled={saving || (totalCount === 0 && !state.rawInput.trim())}
             onClick={async () => {
               const resolved = resolveComposerForSave(state);
               if (!resolved.ok) {
@@ -507,7 +915,7 @@ export const QuestionComposerSection: React.FC<QuestionComposerSectionProps> = (
               if (resolved.items.length === 0) {
                 onChange({
                   ...state,
-                  errors: ['Add at least one valid question before saving.'],
+                  noticeError: 'Add at least one valid question before saving.',
                 });
                 return;
               }
@@ -517,7 +925,9 @@ export const QuestionComposerSection: React.FC<QuestionComposerSectionProps> = (
           >
             {saving
               ? 'Saving Questions...'
-              : `Save ${totalReady > 0 ? totalReady : ''} Questions`.trim()}
+              : `Save ${validCount > 0 ? validCount : ''} ${
+                  validCount === 1 ? 'Question' : 'Questions'
+                }`.trim()}
           </button>
         </div>
       )}
