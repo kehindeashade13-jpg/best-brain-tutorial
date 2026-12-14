@@ -5,14 +5,12 @@ interface BrandLogoProps {
   variant?: 'on-navy' | 'on-white';
   size?: 'sm' | 'md' | 'lg';
   centered?: boolean;
-  showYear?: boolean;
 }
 
 export const BrandLogo: React.FC<BrandLogoProps> = ({
   variant = 'on-navy',
   size = 'md',
   centered = false,
-  showYear = false,
 }) => {
   const textColor = variant === 'on-navy' ? 'text-white' : 'text-brand-navy';
   const mottoColor = variant === 'on-navy' ? 'text-blue-200' : 'text-brand-navy/75';
@@ -48,12 +46,6 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
       <span className="flex flex-col min-w-0 leading-tight">
         <span className={`${textSize} font-bold tracking-tight leading-snug`}>
           BEST BRAIN TUTORIAL
-          {showYear && (
-            <>
-              {' '}
-              <span className="whitespace-nowrap">2027</span>
-            </>
-          )}
         </span>
         <span className={`${mottoSize} italic font-normal leading-tight ${mottoColor}`}>
           Trigger your inner genius

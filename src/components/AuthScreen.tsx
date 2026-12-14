@@ -111,7 +111,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthSuccess }) => {
         <div className="w-full max-w-md bg-white rounded-xl p-6 sm:p-8 shadow-lg">
           <div className="mb-6 text-center">
             <div className="flex justify-center mb-3">
-              <BrandLogo variant="on-white" size="lg" centered showYear />
+              <BrandLogo variant="on-white" size="lg" centered />
             </div>
             <h1 className="text-xl font-bold text-brand-navy tracking-tight text-balance">
               {mode === 'login' ? 'Sign in to your account' : 'Student registration'}
