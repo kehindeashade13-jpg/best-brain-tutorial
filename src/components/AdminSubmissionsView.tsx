@@ -269,7 +269,7 @@ export const AdminSubmissionsView: React.FC<AdminSubmissionsViewProps> = ({
                       <th className="py-3 px-4">Matric No.</th>
                       <th className="py-3 px-4">Status</th>
                       <th className="py-3 px-4 text-right">Score</th>
-                      <th className="py-3 px-4 text-right">Tab Switches</th>
+                      <th className="py-3 px-4 text-right">Left Screen</th>
                       <th className="py-3 px-4">Submitted</th>
                       <th className="py-3 px-4">Result Visibility</th>
                       <th className="py-3 px-4 text-right">Answers</th>
@@ -283,10 +283,26 @@ export const AdminSubmissionsView: React.FC<AdminSubmissionsViewProps> = ({
                         activeExam &&
                         Number(row.score) >= activeExam.pass_mark;
 
+                      const highViolations = row.tab_switch_count >= 3;
+
                       return (
-                        <tr key={row.attempt_id} className="hover:bg-brand-surface/70 transition-colors">
+                        <tr
+                          key={row.attempt_id}
+                          className={`transition-colors ${
+                            highViolations
+                              ? 'bg-red-50/40 hover:bg-red-50/70'
+                              : 'hover:bg-brand-surface/70'
+                          }`}
+                        >
                           <td className="py-3 px-4">
-                            <div className="font-medium text-brand-navy">{row.full_name}</div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-medium text-brand-navy">{row.full_name}</span>
+                              {highViolations && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-red-50 border border-red-200 text-[11px] font-semibold text-red-700">
+                                  3+ Leaves
+                                </span>
+                              )}
+                            </div>
                             <div className="text-xs text-brand-navy/65">{row.email}</div>
                           </td>
                           <td className="py-3 px-4 font-mono text-xs text-brand-navy">
@@ -318,7 +334,12 @@ export const AdminSubmissionsView: React.FC<AdminSubmissionsViewProps> = ({
                             )}
                           </td>
                           <td className="py-3 px-4 text-right tabular-nums">
-                            {row.tab_switch_count > 0 ? (
+                            {highViolations ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-red-200 bg-red-50 text-xs font-semibold text-red-700">
+                                <ShieldAlert className="w-3.5 h-3.5" />
+                                {row.tab_switch_count}
+                              </span>
+                            ) : row.tab_switch_count > 0 ? (
                               <span className="inline-flex items-center gap-1 text-xs font-semibold text-brand-navy">
                                 <ShieldAlert className="w-3.5 h-3.5" />
                                 {row.tab_switch_count}
@@ -372,7 +393,15 @@ export const AdminSubmissionsView: React.FC<AdminSubmissionsViewProps> = ({
           <div className="bg-white border border-brand-navy/20 rounded-xl w-full max-w-3xl max-h-[90vh] flex flex-col shadow-xl">
             <div className="p-5 border-b border-brand-navy/15 flex items-start justify-between gap-4">
               <div>
-                <h2 className="text-lg font-bold text-brand-navy">{detail.student.full_name}</h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-lg font-bold text-brand-navy">{detail.student.full_name}</h2>
+                  {detail.tab_logs.length >= 3 && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-50 border border-red-200 text-xs font-semibold text-red-700">
+                      <ShieldAlert className="w-3.5 h-3.5" />
+                      Left screen {detail.tab_logs.length} times (3+ alert)
+                    </span>
+                  )}
+                </div>
                 <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-brand-navy/75">
                   <span className="font-mono">{detail.student.matric_number}</span>
                   <span aria-hidden="true">·</span>
@@ -399,18 +428,57 @@ export const AdminSubmissionsView: React.FC<AdminSubmissionsViewProps> = ({
             </div>
 
             <div className="p-5 overflow-y-auto space-y-5">
-              {detail.tab_logs.length > 0 && (
-                <div className="p-3.5 rounded-lg border border-brand-navy/25 bg-brand-surface text-xs text-brand-navy">
-                  <div className="font-semibold mb-1.5">
-                    Tab-Switch / Focus Loss Events ({detail.tab_logs.length})
+              {detail.tab_logs.length > 0 ? (
+                <div
+                  className={`p-3.5 rounded-lg border text-xs ${
+                    detail.tab_logs.length >= 3
+                      ? 'border-red-300 bg-red-50 text-red-900'
+                      : 'border-brand-navy/25 bg-brand-surface text-brand-navy'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 font-semibold mb-2">
+                    <ShieldAlert
+                      className={`w-4 h-4 shrink-0 ${
+                        detail.tab_logs.length >= 3 ? 'text-red-700' : 'text-brand-navy'
+                      }`}
+                    />
+                    <span>
+                      Screen-Leave Events ({detail.tab_logs.length})
+                      {detail.tab_logs.length >= 3 && ' — Left screen 3 or more times'}
+                    </span>
                   </div>
-                  <div className="flex flex-wrap gap-x-4 gap-y-1 tabular-nums text-brand-navy/80">
-                    {detail.tab_logs.slice(0, 10).map((log) => (
-                      <span key={log.id}>
-                        {log.event_type} at {formatDateTime(log.occurred_at)}
-                      </span>
-                    ))}
+                  <div className="divide-y divide-brand-navy/10 bg-white/80 rounded border border-brand-navy/10">
+                    {detail.tab_logs.map((log, logIdx) => {
+                      const label =
+                        log.event_type === 'fullscreen_exit'
+                          ? 'Exited fullscreen'
+                          : log.event_type === 'window_blur'
+                          ? 'Window lost focus'
+                          : log.event_type === 'tab_hidden'
+                          ? 'Left tab / hid screen'
+                          : log.event_type;
+                      return (
+                        <div
+                          key={log.id}
+                          className="px-3 py-1.5 flex items-center justify-between gap-3 tabular-nums"
+                        >
+                          <span className="font-medium">
+                            {logIdx + 1}. {label}{' '}
+                            <span className="font-mono text-[11px] opacity-65">
+                              ({log.event_type})
+                            </span>
+                          </span>
+                          <span className="opacity-80 whitespace-nowrap">
+                            {formatDateTime(log.occurred_at)}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
+                </div>
+              ) : (
+                <div className="p-3 rounded-lg border border-brand-navy/15 bg-brand-surface text-xs text-brand-navy/70">
+                  No screen-leave events recorded for this attempt.
                 </div>
               )}
 

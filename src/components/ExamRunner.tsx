@@ -7,6 +7,7 @@ import {
   Clock,
   Flag,
   Grid,
+  Maximize2,
   ShieldAlert,
   X,
 } from 'lucide-react';
@@ -17,15 +18,23 @@ import { isTrueFalseValues } from '../utils/questionParser';
 import { BrandLogo } from './BrandLogo';
 import { BrandFooter } from './BrandFooter';
 
+const MAX_VIOLATIONS = 3;
+
 interface ExamRunnerProps {
   examId: string;
+  initialFullscreenUnavailable?: boolean;
   onExitToDashboard: () => void;
 }
 
-export const ExamRunner: React.FC<ExamRunnerProps> = ({ examId, onExitToDashboard }) => {
+export const ExamRunner: React.FC<ExamRunnerProps> = ({
+  examId,
+  initialFullscreenUnavailable = false,
+  onExitToDashboard,
+}) => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [submittedState, setSubmittedState] = useState(false);
+  const [autoSubmitReason, setAutoSubmitReason] = useState<'none' | 'violations'>('none');
 
   const [attemptId, setAttemptId] = useState<string | null>(null);
   const [examTitle, setExamTitle] = useState('');
@@ -44,13 +53,45 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({ examId, onExitToDashboar
   const [submitting, setSubmitting] = useState(false);
   const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [tabWarningCount, setTabWarningCount] = useState(0);
-  const [showTabWarning, setShowTabWarning] = useState(false);
+
+  const [violationCount, setViolationCount] = useState(0);
+  const [warningOverlayOpen, setWarningOverlayOpen] = useState(false);
+  const [fullscreenOverlayOpen, setFullscreenOverlayOpen] = useState(false);
 
   const latestAnswersRef = useRef<Record<string, OptionKey>>({});
+  const violationCountRef = useRef(0);
+  const lastViolationAtRef = useRef(0);
+  const submittedRef = useRef(false);
+  const submittingRef = useRef(false);
+  const wasInFullscreenRef = useRef(false);
+  const fullscreenUnavailableRef = useRef(initialFullscreenUnavailable);
+
   useEffect(() => {
     latestAnswersRef.current = answers;
   }, [answers]);
+
+  useEffect(() => {
+    submittedRef.current = submittedState;
+  }, [submittedState]);
+
+  useEffect(() => {
+    submittingRef.current = submitting;
+  }, [submitting]);
+
+  const exitFullscreenSafely = useCallback(() => {
+    if (typeof document !== 'undefined' && document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => {});
+    }
+  }, []);
+
+  const canUseFullscreen = useCallback(() => {
+    return (
+      typeof document !== 'undefined' &&
+      typeof document.documentElement?.requestFullscreen === 'function' &&
+      document.fullscreenEnabled !== false &&
+      !fullscreenUnavailableRef.current
+    );
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -69,7 +110,36 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({ examId, onExitToDashboar
 
         const payload = data as StartOrResumePayload;
         if (payload.status === 'already_submitted') {
+          submittedRef.current = true;
           setSubmittedState(true);
+          exitFullscreenSafely();
+          setLoading(false);
+          return;
+        }
+
+        // Load server-side violation count from tab_switch_logs so refresh does not reset it
+        const { count: existingViolations } = await supabase
+          .from('tab_switch_logs')
+          .select('id', { count: 'exact', head: true })
+          .eq('attempt_id', payload.attempt_id);
+        if (cancelled) return;
+
+        const serverCount = existingViolations ?? 0;
+        violationCountRef.current = serverCount;
+        setViolationCount(serverCount);
+
+        if (serverCount >= MAX_VIOLATIONS) {
+          submittingRef.current = true;
+          await supabase.rpc('submit_attempt', {
+            p_attempt_id: payload.attempt_id,
+            p_answers: payload.answers ?? {},
+          });
+          if (cancelled) return;
+          submittedRef.current = true;
+          submittingRef.current = false;
+          setAutoSubmitReason('violations');
+          setSubmittedState(true);
+          exitFullscreenSafely();
           setLoading(false);
           return;
         }
@@ -88,6 +158,17 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({ examId, onExitToDashboar
           startedAtPerf: performance.now(),
         };
         setSecondsLeft(remaining);
+
+        if (document.fullscreenElement) {
+          wasInFullscreenRef.current = true;
+          setFullscreenOverlayOpen(false);
+        } else if (canUseFullscreen()) {
+          setFullscreenOverlayOpen(true);
+        }
+
+        if (serverCount > 0) {
+          setWarningOverlayOpen(true);
+        }
       } catch (err: unknown) {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : 'Unable to start exam.');
@@ -103,12 +184,14 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({ examId, onExitToDashboar
     return () => {
       cancelled = true;
     };
-  }, [examId]);
+  }, [examId, canUseFullscreen, exitFullscreenSafely]);
 
   const handleFinalSubmit = useCallback(async () => {
-    if (!supabase || !attemptId || submitting || submittedState) return;
+    if (!supabase || !attemptId || submittingRef.current || submittedRef.current) return;
+    submittingRef.current = true;
     setSubmitting(true);
     setConfirmSubmitOpen(false);
+    setMobileNavOpen(false);
     setError(null);
 
     try {
@@ -117,13 +200,50 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({ examId, onExitToDashboar
         p_answers: latestAnswersRef.current,
       });
       if (rpcErr) throw rpcErr;
+      submittedRef.current = true;
       setSubmittedState(true);
+      setFullscreenOverlayOpen(false);
+      setWarningOverlayOpen(false);
+      exitFullscreenSafely();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to submit exam. Please retry.');
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
-  }, [attemptId, submitting, submittedState]);
+  }, [attemptId, exitFullscreenSafely]);
+
+  const handleAutoSubmitViolations = useCallback(async () => {
+    if (!supabase || !attemptId || submittingRef.current || submittedRef.current) return;
+    submittingRef.current = true;
+    setSubmitting(true);
+    setConfirmSubmitOpen(false);
+    setMobileNavOpen(false);
+    setError(null);
+
+    try {
+      const { error: rpcErr } = await supabase.rpc('submit_attempt', {
+        p_attempt_id: attemptId,
+        p_answers: latestAnswersRef.current,
+      });
+      if (rpcErr) throw rpcErr;
+      submittedRef.current = true;
+      setAutoSubmitReason('violations');
+      setSubmittedState(true);
+      setFullscreenOverlayOpen(false);
+      setWarningOverlayOpen(false);
+      exitFullscreenSafely();
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to submit exam automatically. Please tap Submit.'
+      );
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
+  }, [attemptId, exitFullscreenSafely]);
 
   useEffect(() => {
     if (loading || submittedState || !attemptId || !timerAnchorRef.current) return;
@@ -144,46 +264,144 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({ examId, onExitToDashboar
     return () => window.clearInterval(interval);
   }, [loading, submittedState, attemptId, handleFinalSubmit]);
 
+  // Focus protection, fullscreen check, shortcut blocking, and beforeunload prompt (active only until submitted)
   useEffect(() => {
     if (loading || submittedState || !attemptId) return;
 
-    let lastLoggedAt = 0;
-    const recordSwitch = (eventType: string) => {
+    const recordViolation = (
+      eventType: 'tab_hidden' | 'window_blur' | 'fullscreen_exit',
+      options?: { exitedFullscreen?: boolean }
+    ) => {
+      if (submittedRef.current || submittingRef.current || !supabase) return;
+
+      if (options?.exitedFullscreen) {
+        setFullscreenOverlayOpen(true);
+      }
+
       const now = Date.now();
-      if (now - lastLoggedAt < 2500) return;
-      lastLoggedAt = now;
-      setTabWarningCount((c) => c + 1);
-      setShowTabWarning(true);
-      if (supabase) {
-        void supabase
-          .rpc('log_tab_switch', {
-            p_attempt_id: attemptId,
-            p_event_type: eventType,
-          })
-          .then(
-            () => {},
-            () => {}
-          );
+      if (now - lastViolationAtRef.current < 2500) return;
+      lastViolationAtRef.current = now;
+
+      const nextCount = violationCountRef.current + 1;
+      violationCountRef.current = nextCount;
+      setViolationCount(nextCount);
+
+      void supabase
+        .rpc('log_tab_switch', {
+          p_attempt_id: attemptId,
+          p_event_type: eventType,
+        })
+        .then(
+          () => {},
+          () => {}
+        );
+
+      if (nextCount >= MAX_VIOLATIONS) {
+        void handleAutoSubmitViolations();
+      } else {
+        setWarningOverlayOpen(true);
       }
     };
 
     const onVisibilityChange = () => {
       if (document.hidden) {
-        recordSwitch('tab_hidden');
+        recordViolation('tab_hidden');
       }
     };
 
     const onBlur = () => {
-      recordSwitch('window_blur');
+      recordViolation('window_blur');
+    };
+
+    const onPageHide = () => {
+      recordViolation('tab_hidden');
+    };
+
+    const onFullscreenChange = () => {
+      if (document.fullscreenElement) {
+        wasInFullscreenRef.current = true;
+        setFullscreenOverlayOpen(false);
+      } else if (
+        wasInFullscreenRef.current &&
+        !submittedRef.current &&
+        !submittingRef.current
+      ) {
+        recordViolation('fullscreen_exit', { exitedFullscreen: true });
+      }
+    };
+
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (submittedRef.current || submittingRef.current) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
+
+    const preventDefaultEvent = (e: Event) => {
+      e.preventDefault();
+    };
+
+    const blockShortcuts = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      const hasModifier = e.ctrlKey || e.metaKey;
+      if (
+        e.key === 'F12' ||
+        e.key === 'PrintScreen' ||
+        (hasModifier && (key === 'c' || key === 'v' || key === 'p' || key === 's' || key === 'u'))
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
     };
 
     document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('blur', onBlur);
+    window.addEventListener('pagehide', onPageHide);
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    window.addEventListener('beforeunload', onBeforeUnload);
+
+    document.addEventListener('contextmenu', preventDefaultEvent);
+    document.addEventListener('copy', preventDefaultEvent);
+    document.addEventListener('cut', preventDefaultEvent);
+    document.addEventListener('paste', preventDefaultEvent);
+    document.addEventListener('dragstart', preventDefaultEvent);
+    document.addEventListener('selectstart', preventDefaultEvent);
+    document.addEventListener('keydown', blockShortcuts, true);
+    document.addEventListener('keyup', blockShortcuts, true);
+
     return () => {
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('blur', onBlur);
+      window.removeEventListener('pagehide', onPageHide);
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+
+      document.removeEventListener('contextmenu', preventDefaultEvent);
+      document.removeEventListener('copy', preventDefaultEvent);
+      document.removeEventListener('cut', preventDefaultEvent);
+      document.removeEventListener('paste', preventDefaultEvent);
+      document.removeEventListener('dragstart', preventDefaultEvent);
+      document.removeEventListener('selectstart', preventDefaultEvent);
+      document.removeEventListener('keydown', blockShortcuts, true);
+      document.removeEventListener('keyup', blockShortcuts, true);
     };
-  }, [loading, submittedState, attemptId]);
+  }, [loading, submittedState, attemptId, handleAutoSubmitViolations]);
+
+  const handleReturnToFullscreen = async () => {
+    const docEl = document.documentElement;
+    if (typeof docEl?.requestFullscreen === 'function' && document.fullscreenEnabled !== false) {
+      try {
+        await docEl.requestFullscreen();
+        wasInFullscreenRef.current = true;
+        setFullscreenOverlayOpen(false);
+      } catch {
+        fullscreenUnavailableRef.current = true;
+        setFullscreenOverlayOpen(false);
+      }
+    } else {
+      fullscreenUnavailableRef.current = true;
+      setFullscreenOverlayOpen(false);
+    }
+  };
 
   const handleSelectOption = async (questionId: string, canonicalOption: OptionKey) => {
     if (!supabase || !attemptId || submittedState) return;
@@ -199,7 +417,9 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({ examId, onExitToDashboar
       });
       if (rpcErr) throw rpcErr;
       if (data && (data as { expired?: boolean }).expired) {
+        submittedRef.current = true;
         setSubmittedState(true);
+        exitFullscreenSafely();
         return;
       }
       setSaveStatus('saved');
@@ -219,7 +439,7 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({ examId, onExitToDashboar
     );
   }
 
-  // Strictly show ONLY "Submission received" (no score, no answers)
+  // Strictly show ONLY submission confirmation (no score, no answers)
   if (submittedState) {
     return (
       <div className="min-h-screen bg-white flex flex-col justify-between">
@@ -231,11 +451,18 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({ examId, onExitToDashboar
 
         <main className="flex-1 flex items-center justify-center p-6">
           <div className="bg-brand-surface border border-brand-navy/15 rounded-xl p-8 w-full max-w-md text-center space-y-4">
-            <CheckCircle2 className="w-12 h-12 text-brand-navy mx-auto" />
-            <h1 className="text-2xl font-bold text-brand-navy">Submission received</h1>
+            {autoSubmitReason === 'violations' ? (
+              <ShieldAlert className="w-12 h-12 text-red-700 mx-auto" />
+            ) : (
+              <CheckCircle2 className="w-12 h-12 text-brand-navy mx-auto" />
+            )}
+            <h1 className="text-2xl font-bold text-brand-navy">
+              {autoSubmitReason === 'violations' ? 'Exam submitted' : 'Submission received'}
+            </h1>
             <p className="text-sm text-brand-navy/75">
-              Your responses have been recorded by BEST BRAIN TUTORIAL. Results will appear on your
-              dashboard once released by your administrator.
+              {autoSubmitReason === 'violations'
+                ? 'Your exam was submitted because you left the exam screen too many times.'
+                : 'Your responses have been recorded by BEST BRAIN TUTORIAL. Results will appear on your dashboard once released by your administrator.'}
             </p>
             <button
               type="button"
@@ -312,9 +539,11 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({ examId, onExitToDashboar
       )
     : false;
   const displayLabels = ['A', 'B', 'C', 'D'];
+  const hideQuestions =
+    fullscreenOverlayOpen || warningOverlayOpen || violationCount >= MAX_VIOLATIONS;
 
   return (
-    <div className="min-h-screen bg-white flex flex-col">
+    <div className="min-h-screen bg-white flex flex-col select-none">
       {/* Navy Timer Bar at Top */}
       <header className="sticky top-0 z-30 bg-brand-navy text-white border-b border-white/15">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 min-h-16 py-2 flex items-center justify-between gap-4">
@@ -364,29 +593,6 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({ examId, onExitToDashboar
         </div>
       </header>
 
-      {/* Anti-cheat Tab Switch Warning */}
-      {showTabWarning && (
-        <div className="bg-brand-surface border-b border-brand-navy/20 px-4 py-2.5">
-          <div className="max-w-6xl mx-auto flex items-center justify-between gap-3 text-xs sm:text-sm text-brand-navy">
-            <div className="flex items-center gap-2">
-              <ShieldAlert className="w-4 h-4 text-brand-navy shrink-0" />
-              <span>
-                Tab switch or window focus loss detected and logged ({tabWarningCount} recorded).
-                Please remain on the exam screen.
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowTabWarning(false)}
-              className="text-brand-navy hover:text-brand-navy-hover p-1"
-              aria-label="Dismiss warning"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-      )}
-
       {error && (
         <div className="max-w-6xl w-full mx-auto px-4 sm:px-6 pt-4">
           <div role="alert" className="p-3 rounded-lg border border-red-200 bg-red-50 text-red-800 text-sm">
@@ -395,11 +601,17 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({ examId, onExitToDashboar
         </div>
       )}
 
-      {/* Main Split Workspace on White Background */}
+      {/* Main Split Workspace on White Background (hidden behind overlay when locked) */}
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Question Area */}
-        <section className="lg:col-span-8 bg-brand-surface border border-brand-navy/15 rounded-xl p-5 sm:p-7 space-y-6">
-          {currentQuestion && (
+        {hideQuestions ? (
+          <div className="lg:col-span-12 bg-brand-surface border border-brand-navy/15 rounded-xl p-10 text-center text-sm text-brand-navy/70">
+            Questions are hidden until you return to the exam screen.
+          </div>
+        ) : (
+          <>
+            {/* Question Area */}
+            <section className="lg:col-span-8 bg-brand-surface border border-brand-navy/15 rounded-xl p-5 sm:p-7 space-y-6">
+              {currentQuestion && (
             <>
               <div className="flex items-center justify-between gap-4 border-b border-brand-navy/10 pb-4">
                 <div className="text-xs font-mono font-semibold text-brand-navy tabular-nums">
@@ -585,13 +797,109 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({ examId, onExitToDashboar
             </div>
           </div>
         </aside>
+          </>
+        )}
       </main>
 
       <BrandFooter variant="on-surface" />
 
+      {/* Fullscreen Required Overlay */}
+      {fullscreenOverlayOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="fullscreen-overlay-title"
+          className="fixed inset-0 z-50 bg-brand-navy flex items-center justify-center p-4"
+        >
+          <div className="bg-white border border-brand-navy/20 rounded-xl w-full max-w-md p-6 sm:p-8 text-center space-y-4 shadow-xl">
+            <div className="w-12 h-12 rounded-xl bg-brand-surface border border-brand-navy/15 flex items-center justify-center mx-auto">
+              <Maximize2 className="w-6 h-6 text-brand-navy" />
+            </div>
+            <h2 id="fullscreen-overlay-title" className="text-xl font-bold text-brand-navy">
+              Return to fullscreen to continue
+            </h2>
+            <p className="text-sm text-brand-navy/75">
+              Exam questions remain hidden until fullscreen mode is active. Your timer continues
+              running on the server.
+            </p>
+            <button
+              type="button"
+              onClick={handleReturnToFullscreen}
+              className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-brand-navy hover:bg-brand-navy-hover rounded-lg transition-colors"
+            >
+              Return to fullscreen
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Leave-Screen Warning Overlay */}
+      {!fullscreenOverlayOpen && warningOverlayOpen && violationCount < MAX_VIOLATIONS && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="warning-overlay-title"
+          className="fixed inset-0 z-50 bg-brand-navy/95 flex items-center justify-center p-4"
+        >
+          <div className="bg-white border border-brand-navy/20 rounded-xl w-full max-w-md p-6 sm:p-8 text-center space-y-4 shadow-xl">
+            <div className="w-12 h-12 rounded-xl bg-red-50 border border-red-200 flex items-center justify-center mx-auto">
+              <ShieldAlert className="w-6 h-6 text-red-700" />
+            </div>
+            <h2 id="warning-overlay-title" className="text-lg font-bold text-brand-navy">
+              Exam Focus Warning
+            </h2>
+            <p className="text-sm font-medium text-brand-navy leading-relaxed">
+              Warning {Math.min(violationCount, MAX_VIOLATIONS)} of {MAX_VIOLATIONS}: You left the
+              exam screen. This has been recorded. Leaving {MAX_VIOLATIONS} times will submit your
+              exam automatically.
+            </p>
+            <button
+              type="button"
+              onClick={() => setWarningOverlayOpen(false)}
+              className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-brand-navy hover:bg-brand-navy-hover rounded-lg transition-colors"
+            >
+              Continue exam
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 3-Violation Auto-Submit Finalizing / Retry Overlay */}
+      {violationCount >= MAX_VIOLATIONS && !submittedState && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="autosubmit-overlay-title"
+          className="fixed inset-0 z-50 bg-brand-navy/95 flex items-center justify-center p-4"
+        >
+          <div className="bg-white border border-brand-navy/20 rounded-xl w-full max-w-md p-6 sm:p-8 text-center space-y-4 shadow-xl">
+            <div className="w-12 h-12 rounded-xl bg-red-50 border border-red-200 flex items-center justify-center mx-auto">
+              <ShieldAlert className="w-6 h-6 text-red-700" />
+            </div>
+            <h2 id="autosubmit-overlay-title" className="text-lg font-bold text-brand-navy">
+              Submitting Exam
+            </h2>
+            <p className="text-sm text-brand-navy/80">
+              You reached {MAX_VIOLATIONS} screen-leave warnings. Your exam is being submitted
+              automatically.
+            </p>
+            {error && <p className="text-xs text-red-700 font-medium">{error}</p>}
+            {!submitting && (
+              <button
+                type="button"
+                onClick={handleAutoSubmitViolations}
+                className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-brand-navy hover:bg-brand-navy-hover rounded-lg transition-colors"
+              >
+                Complete Submission
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Mobile Question Navigator Drawer */}
-      {mobileNavOpen && (
-        <div className="fixed inset-0 z-50 bg-brand-navy/60 flex items-end lg:hidden">
+      {mobileNavOpen && !hideQuestions && (
+        <div className="fixed inset-0 z-40 bg-brand-navy/60 flex items-end lg:hidden">
           <div className="bg-white w-full rounded-t-2xl p-5 max-h-[75vh] overflow-y-auto space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-brand-navy">

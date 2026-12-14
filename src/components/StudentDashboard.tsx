@@ -1,5 +1,14 @@
-import React from 'react';
-import { Clock, ArrowRight, CheckCircle2, Lock, AlertCircle, RefreshCw } from 'lucide-react';
+import React, { useState } from 'react';
+import {
+  Clock,
+  ArrowRight,
+  CheckCircle2,
+  Lock,
+  AlertCircle,
+  RefreshCw,
+  ShieldAlert,
+  X,
+} from 'lucide-react';
 import type { Profile, StudentDashboardItem } from '../types/database';
 import type { StudentTab } from './StudentLayout';
 import { formatDateTime } from '../utils/dateUtils';
@@ -12,7 +21,7 @@ interface StudentDashboardProps {
   loading: boolean;
   error: string | null;
   onRefresh: () => Promise<void>;
-  onStartExam: (examId: string) => void;
+  onStartExam: (examId: string, fullscreenUnavailable?: boolean) => void;
   onReviewAttempt: (attemptId: string) => void;
 }
 
@@ -27,12 +36,38 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   onStartExam,
   onReviewAttempt,
 }) => {
+  const [selectedForInstructions, setSelectedForInstructions] =
+    useState<StudentDashboardItem | null>(null);
+  const [startingExam, setStartingExam] = useState(false);
+
   const nowMs = serverNow ? new Date(serverNow).getTime() : Date.now();
 
   const availableItems = items.filter((item) => item.attempt?.status !== 'submitted');
   const completedItems = items.filter((item) => item.attempt?.status === 'submitted');
 
   const visibleItems = activeTab === 'available' ? availableItems : completedItems;
+
+  const handleConfirmStartExam = async () => {
+    if (!selectedForInstructions || startingExam) return;
+    setStartingExam(true);
+
+    let fullscreenUnavailable = false;
+    const docEl = document.documentElement;
+    if (typeof docEl?.requestFullscreen === 'function' && document.fullscreenEnabled !== false) {
+      try {
+        await docEl.requestFullscreen();
+      } catch {
+        fullscreenUnavailable = true;
+      }
+    } else {
+      fullscreenUnavailable = true;
+    }
+
+    const examId = selectedForInstructions.exam.id;
+    setSelectedForInstructions(null);
+    setStartingExam(false);
+    onStartExam(examId, fullscreenUnavailable);
+  };
 
   return (
     <div className="space-y-6">
@@ -140,7 +175,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                     <button
                       type="button"
                       disabled={!canEnter}
-                      onClick={() => onStartExam(exam.id)}
+                      onClick={() => setSelectedForInstructions({ exam, attempt })}
                       className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-brand-navy hover:bg-brand-navy-hover disabled:bg-brand-navy/20 disabled:text-brand-navy/50 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap"
                     >
                       <span>
@@ -232,6 +267,112 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Exam Instructions Screen Before Start */}
+      {selectedForInstructions && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="exam-instructions-title"
+          className="fixed inset-0 z-50 bg-brand-navy/70 flex items-center justify-center p-4 overflow-y-auto"
+        >
+          <div className="bg-white border border-brand-navy/20 rounded-xl w-full max-w-lg my-8 shadow-xl overflow-hidden">
+            <div className="bg-brand-navy text-white px-5 py-4 flex items-start justify-between gap-4">
+              <div className="min-w-0">
+                <div className="text-xs font-mono font-semibold text-white/80">
+                  {selectedForInstructions.exam.course_code} · Exam Instructions
+                </div>
+                <h2 id="exam-instructions-title" className="text-lg font-bold text-white mt-0.5">
+                  {selectedForInstructions.exam.title}
+                </h2>
+              </div>
+              <button
+                type="button"
+                disabled={startingExam}
+                onClick={() => setSelectedForInstructions(null)}
+                aria-label="Close instructions"
+                className="p-1 text-white/80 hover:text-white rounded-lg shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 sm:p-6 space-y-4">
+              <div className="grid grid-cols-3 gap-2.5 text-center">
+                <div className="bg-brand-surface border border-brand-navy/15 rounded-lg p-3">
+                  <div className="text-[11px] font-medium text-brand-navy/70">Duration</div>
+                  <div className="mt-0.5 text-sm font-bold text-brand-navy tabular-nums">
+                    {selectedForInstructions.exam.duration_minutes} mins
+                  </div>
+                </div>
+                <div className="bg-brand-surface border border-brand-navy/15 rounded-lg p-3">
+                  <div className="text-[11px] font-medium text-brand-navy/70">Questions</div>
+                  <div className="mt-0.5 text-sm font-bold text-brand-navy tabular-nums">
+                    {selectedForInstructions.exam.question_count}
+                  </div>
+                </div>
+                <div className="bg-brand-surface border border-brand-navy/15 rounded-lg p-3">
+                  <div className="text-[11px] font-medium text-brand-navy/70">Pass Mark</div>
+                  <div className="mt-0.5 text-sm font-bold text-brand-navy tabular-nums">
+                    {selectedForInstructions.exam.pass_mark}%
+                  </div>
+                </div>
+              </div>
+
+              {selectedForInstructions.exam.instructions && (
+                <div className="bg-brand-surface border border-brand-navy/15 rounded-lg p-4 space-y-1">
+                  <div className="text-xs font-bold text-brand-navy uppercase tracking-wide">
+                    Instructions
+                  </div>
+                  <p className="text-sm text-brand-navy/85 whitespace-pre-line leading-relaxed">
+                    {selectedForInstructions.exam.instructions}
+                  </p>
+                </div>
+              )}
+
+              <div className="p-4 rounded-lg border-2 border-brand-navy bg-brand-surface flex items-start gap-3">
+                <ShieldAlert className="w-5 h-5 text-brand-navy shrink-0 mt-0.5" />
+                <div className="space-y-1 text-sm text-brand-navy">
+                  <p className="font-semibold leading-snug">
+                    Do not leave this screen during the exam. Leaving the screen is recorded, and
+                    leaving it 3 times submits your exam automatically.
+                  </p>
+                  <p className="text-xs text-brand-navy/75">
+                    You only have one attempt. Your timer runs on the server and does not pause if
+                    you leave or refresh.
+                  </p>
+                </div>
+              </div>
+
+              <div className="pt-2 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5">
+                <button
+                  type="button"
+                  disabled={startingExam}
+                  onClick={() => setSelectedForInstructions(null)}
+                  className="w-full sm:w-auto px-4 py-2.5 text-sm font-medium text-brand-navy bg-white border border-brand-navy hover:bg-brand-navy-hover hover:text-white hover:border-brand-navy-hover rounded-lg transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={startingExam}
+                  onClick={handleConfirmStartExam}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-brand-navy hover:bg-brand-navy-hover disabled:opacity-60 rounded-lg transition-colors"
+                >
+                  <span>
+                    {startingExam
+                      ? 'Starting...'
+                      : selectedForInstructions.attempt?.status === 'in_progress'
+                      ? 'Resume Exam'
+                      : 'Start Exam'}
+                  </span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

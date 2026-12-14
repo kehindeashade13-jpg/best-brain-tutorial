@@ -67,6 +67,7 @@ export default function App() {
   const [studentServerNow, setStudentServerNow] = useState<string | null>(null);
   const [studentLoading, setStudentLoading] = useState(false);
   const [studentError, setStudentError] = useState<string | null>(null);
+  const [examFullscreenUnavailable, setExamFullscreenUnavailable] = useState(false);
 
   const loadProfile = useCallback(async (userId: string) => {
     if (!supabase) return;
@@ -314,7 +315,9 @@ export default function App() {
     return (
       <ExamRunner
         examId={route.examId}
+        initialFullscreenUnavailable={examFullscreenUnavailable}
         onExitToDashboard={() => {
+          setExamFullscreenUnavailable(false);
           setRoute({ view: 'student', tab: 'completed' });
           navigateHash('/student/completed');
           loadStudentDashboard();
@@ -355,7 +358,8 @@ export default function App() {
         loading={studentLoading}
         error={studentError}
         onRefresh={loadStudentDashboard}
-        onStartExam={(examId) => {
+        onStartExam={(examId, fsUnavailable) => {
+          setExamFullscreenUnavailable(Boolean(fsUnavailable));
           setRoute({ view: 'exam', examId });
           navigateHash(`/exam/${examId}`);
         }}
